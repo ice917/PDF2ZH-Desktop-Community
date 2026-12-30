@@ -1,0 +1,70 @@
+"""Offline tests, run with runtime/python.exe -B tests/test_routes.py."""
+from pathlib import Path
+import sys, os, tempfile, unittest, importlib.util
+from unittest.mock import patch
+root=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(root/'core/tools'))
+os.environ.update(P2Z_PROJ=str(root),P2Z_ENGINE='pdf2zh')
+import desktop_routes as R
+spec=importlib.util.spec_from_file_location('desk_engine',root/'app/engine.py')
+E=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(E)
+
+class Flow(unittest.TestCase):
+    def setUp(self):
+        temp=tempfile.TemporaryDirectory(dir=root)
+        self.addCleanup(temp.cleanup)
+        self.job=job=Path(temp.name)
+        (job/'inbox').mkdir()
+        (job/'out').mkdir()
+        E.save(job/'source.sha','example')
+        E.save(job/'meta.json',{'title':'示例'})
+        src={1:'Introduction',2:'A robotic fish swims.',3:'References'}
+        E.save(job/'inbox/paper.txt',E.pack(src))
+        plan=E.dt.plan([E.dt.make('robotic fish','仿生机器鱼',strict=True)],E.dt.ALL,src,{3})
+        E.save(job/'terminology.json',plan)
+        E.save(job/'draft.txt',E.pack({1:'引言',2:'仿生机器鱼游动。',3:'References'}))
+    def test_markdown(self):
+        E.export_md(self.job)
+        target=self.job/'译稿.md'
+        doc=E.read(target)
+        self.assertEqual(E.md_blocks(doc,self.job),E.blocks(E.read(self.job/'draft.txt')))
+        for bad in [doc.replace('## S2','## S1'),doc.replace('example','other'),doc.replace('## S1','')]:
+            with self.assertRaises(ValueError):E.md_blocks(bad,self.job)
+        E.save(target,doc.replace('引言','前言'))
+        self.assertEqual(E.md_state(self.job),'external')
+        E.export_md(self.job)
+        self.assertIn('前言',E.read(target))
+        E.export_md(self.job,True)
+        self.assertIn('前言',E.read(next(self.job.glob('Markdown备份-*.md'))))
+    def test_fallback(self):
+        calls=[]
+        def fake(name,part):
+            calls.append(name)
+            if name=='Bilibili':raise ConnectionError('HTTP 429')
+            return '引言' if 'Introduction' in part else '[[F_001]]游动。'
+        with patch.object(R,'request',fake),patch.object(R.time,'sleep'):
+            R.free(self.job)
+        self.assertEqual(calls,['Bilibili','Bing','Bing'])
+        self.assertEqual(E.read(self.job/'out/paper.free.txt'),E.read(self.job/'draft.txt'))
+    def test_resume(self):
+        def partial(name,part):
+            if 'Introduction' in part:return '引言'
+            raise ValueError('empty')
+        with patch.object(R,'request',partial),patch.object(R.time,'sleep'):
+            with self.assertRaises(ValueError):R.free(self.job)
+        with patch.object(R,'request',return_value='[[F_001]]游动。') as req:
+            R.free(self.job)
+        self.assertEqual(req.call_count,1)
+        self.assertIn('仿生机器鱼',E.read(self.job/'out/paper.free.txt'))
+    def test_reject(self):
+        with patch.object(R,'request',side_effect=R.Refusal) as req:
+            with self.assertRaises(R.Refusal):R.free(self.job)
+        self.assertEqual(req.call_count,1)
+    def test_bridge_checks(self):
+        src,plan=R.load(self.job)
+        failures=R.validate(src,{2:'我们测试了12只鱼。'},plan)
+        self.assertTrue({'V3','V5'} <= {item[1] for item in failures})
+        self.assertFalse(R.validate(src,{2:'仿生机器鱼游动。'},plan))
+
+if __name__=='__main__':unittest.main()

@@ -1,0 +1,1 @@
+{"vfont": "(CM(MI|SY|EX|BSY|BEX)|MS.M|XY|MT|BL|RM|EU|LA|RS|LINE|LCIRCLE|TeX-|rsfs|txsy|wasy|stmary|.*Mono|.*Code|.*Sym|.*Math|STIX|.*LibertineTZ|NewTXMI)", "vchar": "(\\(|\\||\\)|\\+|=|\\d|\\.|\\$|\\[|\\]|\\{|\\}|%|,|/|\u221a|\u00d7|\u00f7|\u2265|\u2264|\u2248|[\\u0080-\\ufaff])"}

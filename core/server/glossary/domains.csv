@@ -1,0 +1,99 @@
+﻿source,target,domain,context,strict,origin
+contrastive latent action pretraining,对比潜动作预训练,人工智能与机器人,,1,原项目 terms.csv
+vision-language-action model,视觉-语言-动作模型,人工智能与机器人,,1,原项目 terms.csv
+rain gauge,雨量计,气象与水文,,1,原项目 terms.csv
+observability analysis,可观测性分析,数学与控制,,1,原项目 terms.csv
+Loewner order,勒夫纳序,数学与控制,,1,原项目 terms.csv
+super-spreader compartment,超级传播者仓室,流行病学,,1,原项目 terms.csv
+in-silico,计算机模拟,通用,,1,原项目 terms.csv
+Cactaceae,仙人掌科,生物与繁殖,,1,原项目 terms.csv
+herkogamy,雌雄异位,生物与繁殖,,1,原项目 terms.csv
+dichogamy,雌雄异熟,生物与繁殖,,1,原项目 terms.csv
+breeding system,繁殖系统,生物与繁殖,,1,原项目 terms.csv
+successful gamete,可育配子,生物与繁殖,,1,原项目 terms.csv
+selfing,自交,生物与繁殖,,1,原项目 terms.csv
+selfer,自交个体,生物与繁殖,,1,原项目 terms.csv
+outcrossing,异交,生物与繁殖,,1,原项目 terms.csv
+ovigerous lamellae,卵瓣,生物与繁殖,,1,原项目 terms.csv
+egg lamellae,卵瓣,生物与繁殖,,1,原项目 terms.csv
+ova,卵,生物与繁殖,,1,原项目 terms.csv
+Memory Contagion,记忆传染,人工智能与机器人,,0,Memory Contagion 历史候选
+evaluator bias,评估者偏差,人工智能与机器人,,0,Memory Contagion 历史候选
+memory degradation,记忆退化,人工智能与机器人,,0,Memory Contagion 历史候选
+biased experiences,偏差性经验,人工智能与机器人,,0,Memory Contagion 历史候选
+cross-temporal propagation,跨时序传播,人工智能与机器人,,0,Memory Contagion 历史候选
+long-term coherence,长期连贯性,人工智能与机器人,,0,Memory Contagion 历史候选
+reward models,奖励模型,人工智能与机器人,,0,Memory Contagion 历史候选
+human feedback,人类反馈,人工智能与机器人,,0,Memory Contagion 历史候选
+agent memory,智能体记忆,人工智能与机器人,,0,Memory Contagion 历史候选
+bias propagation,偏差传播,人工智能与机器人,,0,Memory Contagion 历史候选
+cross-temporal,跨时序,人工智能与机器人,,0,Memory Contagion 历史候选
+bootstrap CI,自助法置信区间,人工智能与机器人,,0,Memory Contagion 历史候选
+heaving motion,垂荡运动,水动力与仿生推进,,0,1801.07625v1 历史候选
+pitching motion,俯仰运动,水动力与仿生推进,,0,1801.07625v1 历史候选
+phase offset,相位偏移,水动力与仿生推进,,0,1801.07625v1 历史候选
+reduced frequency,约化频率,水动力与仿生推进,,0,1801.07625v1 历史候选
+thrust coefficient,推力系数,水动力与仿生推进,,0,1801.07625v1 历史候选
+propulsive efficiency,推进效率,水动力与仿生推进,,0,1801.07625v1 历史候选
+leading edge,前缘,水动力与仿生推进,,0,1801.07625v1 历史候选
+trailing edge,后缘,水动力与仿生推进,,0,1801.07625v1 历史候选
+Strouhal number,斯特劳哈尔数,水动力与仿生推进,,0,1801.07625v1 历史候选
+added mass,附加质量,水动力与仿生推进,,0,1801.07625v1 历史候选
+effective velocity,有效速度,水动力与仿生推进,,0,1801.07625v1 历史候选
+power coefficient,功率系数,水动力与仿生推进,,0,1801.07625v1 历史候选
+angle of attack,攻角,水动力与仿生推进,,0,1801.07625v1 历史候选
+spanwise moment,展向力矩,水动力与仿生推进,,0,1801.07625v1 历史候选
+pitch,俯仰,水动力与仿生推进,foil|angle|wing|heave|rotation|oscillation|amplitude,0,桌面版建议
+pitch,螺距,水动力与仿生推进,propeller|screw|helix,0,桌面版建议
+pitch angle,俯仰角,水动力与仿生推进,,0,桌面版建议
+propeller pitch,螺距,水动力与仿生推进,,0,桌面版建议
+heave,垂荡,水动力与仿生推进,,0,桌面版建议
+chord,弦长,水动力与仿生推进,,0,桌面版建议
+chord length,弦长,水动力与仿生推进,,0,桌面版建议
+lift,升力,水动力与仿生推进,,0,桌面版建议
+drag,阻力,水动力与仿生推进,,0,桌面版建议
+foil,翼,水动力与仿生推进,,0,桌面版建议
+thrust,推力,水动力与仿生推进,,0,桌面版建议
+wake,尾流,水动力与仿生推进,,0,桌面版建议
+caudal fin,尾鳍,水动力与仿生推进,,0,桌面版建议
+pectoral fin,胸鳍,水动力与仿生推进,,0,桌面版建议
+undulatory swimming,波动游泳,水动力与仿生推进,,0,桌面版建议
+robotic fish,仿生机器鱼,水动力与仿生推进,,0,桌面版建议
+vortex shedding,涡脱落,水动力与仿生推进,,0,桌面版建议
+Reynolds number,雷诺数,水动力与仿生推进,,0,桌面版建议
+pitch,螺距,机械与制造,thread|screw|bolt,0,桌面版建议
+pitch,齿距,机械与制造,gear|tooth|teeth,0,桌面版建议
+thread pitch,螺距,机械与制造,,0,桌面版建议
+tooth pitch,齿距,机械与制造,,0,桌面版建议
+stress,应力,机械与制造,,0,桌面版建议
+strain,应变,机械与制造,,0,桌面版建议
+yield strength,屈服强度,机械与制造,,0,桌面版建议
+stiffness,刚度,机械与制造,,0,桌面版建议
+compliance,柔度,机械与制造,,0,桌面版建议
+fatigue,疲劳,机械与制造,,0,桌面版建议
+load,载荷,机械与制造,,0,桌面版建议
+torque,转矩,机械与制造,,0,桌面版建议
+pitch,音高,声学与信号,,0,桌面版建议
+pitch perception,音高感知,声学与信号,,0,桌面版建议
+frequency,频率,声学与信号,,0,桌面版建议
+amplitude,振幅,声学与信号,,0,桌面版建议
+phase,相位,声学与信号,,0,桌面版建议
+signal-to-noise ratio,信噪比,声学与信号,,0,桌面版建议
+chord,弦,数学与控制,,0,桌面版建议
+rank,秩,数学与控制,,0,桌面版建议
+state space,状态空间,数学与控制,,0,桌面版建议
+gain,增益,数学与控制,,0,桌面版建议
+feedback,反馈,数学与控制,,0,桌面版建议
+plant,被控对象,数学与控制,control|controller|feedback|transfer function,0,桌面版建议
+closed loop,闭环,数学与控制,,0,桌面版建议
+plant,植物,生物与繁殖,,0,桌面版建议
+strain,菌株,生物与繁殖,bacterial|bacterium|isolate,0,桌面版建议
+strain,品系,生物与繁殖,mouse|mice|inbred,0,桌面版建议
+stress,胁迫,生物与繁殖,,0,桌面版建议
+fitness,适合度,生物与繁殖,,0,桌面版建议
+attention,注意力,人工智能与机器人,,0,桌面版建议
+attention mechanism,注意力机制,人工智能与机器人,,0,桌面版建议
+agent,智能体,人工智能与机器人,,0,桌面版建议
+reinforcement learning,强化学习,人工智能与机器人,,0,桌面版建议
+training,训练,人工智能与机器人,,0,桌面版建议
+inference,推理,人工智能与机器人,,0,桌面版建议
