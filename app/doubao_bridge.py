@@ -57,13 +57,16 @@ def route(name,a):
     for hits in plan['segments'].values():
         for hit in hits:
             if hit['known']:hit['strict']=True
+    codes=R.PR.build(job,src,TM.read(job/'inbox/paper.manifest.json'))
+    locks=R.PR.identifiers(job,src)
     keys=[k for k in src if k not in plan['locked']]
     path=job/'out'/('bridge-'+task+'.json')
     rec=TM.read(path,{'texts':{},'errors':[]})
     done={int(k):v for k,v in rec['texts'].items()}
+    done.update(codes)
     if name=='read_rules':
         ticket=task;offered=set()
-        if not path.exists():TM.write(path,rec)
+        TM.write(path,dict(rec,texts=done,complete=len(done)==len(keys) and not rec['errors']))
         return RULES+'\n本次 task = '+task+'。学科为'+plan['domain']+'，正文共 %d 段，已交 %d 段。'%(len(keys),len(done))
     if task!=ticket or a.get('task')!=task:raise ValueError('请先调用 read_rules 读取本篇规则，然后使用返回的 task。')
     if name=='get_document_context':
@@ -83,7 +86,9 @@ def route(name,a):
             if batch and (n+len(src[k])>12000 or len(batch)>=12):break
             batch.append((k,src[k]));n+=len(src[k])
         offered={k for k,_ in batch}
-        return '\n'.join([f'已交 {len(done)}/{len(keys)}。只提交下列正文。',DT.notices(plan,sorted(offered),mandatory=True),
+        notices=['S%d 保留变量（区分大小写） '%k+'、'.join(dict.fromkeys(row[2] for row in locks[k]))
+                 for k,_ in batch if k in locks]
+        return '\n'.join([*notices,f'已交 {len(done)}/{len(keys)}。只提交下列正文。',DT.notices(plan,sorted(offered),mandatory=True),
                           TM.hints(batch,src,set(plan['locked'])),'【本批正文】',R.pack(dict(batch)),
                           '【上次问题】'+' / '.join(rec['errors']) if rec['errors'] else ''])
     if name!='merge_result':raise ValueError('未知工具')
@@ -97,7 +102,8 @@ def route(name,a):
         if k in done or not isinstance(v,str) or len(v)>max(800,3*len(src[k])):raise ValueError('S%d 已交付或正文格式、长度异常。'%k)
         updates[k]=v.strip()
     combined={**done,**updates}
-    bad=R.validate(src,combined,plan)
+    prose={k:v for k,v in combined.items() if k not in codes}
+    bad=R.validate(src,prose,plan)+R.PR.identifier_errors(locks,prose)
     if not bad and len(combined)==len(keys):bad=check_layout(job,task,src,combined)
     errors=['S%s %s %s'%(k or '全篇',rule,str(msg)[:180]) for k,rule,msg in bad]
     rejected={k for k,_,_ in bad}

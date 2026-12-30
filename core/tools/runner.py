@@ -60,9 +60,20 @@ def slug(s, n=40):
 def run_step(name, argv, log, ok_codes=(0,)):
     t0 = time.time()
     print("\n=== %s ===" % name)
-    proc = subprocess.run([sys.executable] + argv, cwd=PROJ, capture_output=True,
-                          text=True, encoding="utf-8", errors="replace")
-    out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+    # Only forward stage names and numeric counters to the live desktop UI.
+    stage='定点修复' if '修复' in name else '正文翻译' if '分段翻译' in name else name
+    print('P2Z_STAGE '+stage,flush=True)
+    lines=[]
+    with subprocess.Popen([sys.executable,'-u'] + argv, cwd=PROJ, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT,text=True,encoding='utf-8',errors='replace') as proc:
+        for line in proc.stdout:
+            lines.append(line)
+            if argv[0]!=T_TR:continue
+            start=re.search(r'\| (\d+) 段 / (\d+) 批 \|',line)
+            batch=re.fullmatch(r'批 (\d+)/(\d+) 完成 \(\d+ 段\)',line.strip())
+            if start:print(f'P2Z_STAGE {stage} · {start[1]} 段，共 {start[2]} 批',flush=True)
+            if batch:print(f'P2Z_STAGE {stage} · 已处理 {batch[1]} / {batch[2]} 批',flush=True)
+    out=''.join(lines).strip()
     if out:
         print(out)
     log.append({"step": name, "cmd": [os.path.basename(a) if i == 0 else a
@@ -173,7 +184,7 @@ def main():
     ap.add_argument("payload", help="inbox/<篇名>.txt")
     ap.add_argument("--pdf", default=None, help="原始 PDF; 缺省按篇名在 server/translated 里找")
     ap.add_argument("--out", default=None, help="译文, 缺省 out/<篇名>.api.txt")
-    ap.add_argument("--workers", type=int, default=1, help="并行批数(>1 失去译文上文窗口)")
+    ap.add_argument("--workers", type=int, default=1, help="并行批数，使用相邻原文作为上下文")
     ap.add_argument("--max-repair", type=int, default=1, help="校验后最多修复几轮(默认 1)")
     ap.add_argument("--no-context", action="store_true", help="跳过 ②文档画像(消融/省钱)")
     ap.add_argument("--skip-precheck", action="store_true", help="跳过 ①提取门禁")
@@ -287,7 +298,7 @@ def main():
                 raise GateFailed("④校验 round%d" % rnd, 1, "修复轮次用完仍有硬失败")
             run_step("④修复 round%d" % rnd,
                      [T_TR, payload, "--out", out_path,
-                      "--repair", os.path.join(vdir, "repair.json")] + (["--context",ctx] if ctx else []), log)
+                      "--workers", str(args.workers), "--repair", os.path.join(vdir, "repair.json")] + (["--context",ctx] if ctx else []), log)
             snapshot(out_path, adir, rnd + 1)
 
         # ⑤ 审核清单: 纯确定性聚合(零模型/零网络)。两个输入产物在不同目录,

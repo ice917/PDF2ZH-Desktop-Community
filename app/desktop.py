@@ -293,6 +293,9 @@ class Window(QMainWindow):
         m.addAction('历次成品',lambda:browse(self.job/'成品'))
         m.addSeparator();m.addAction('重新翻译 · '+self.providers.name(),self.begin)
         m.addAction('复制原文包',self.payload);m.addAction('导入译稿',self.import_doc)
+        m.addAction('本地修复并复查',self.local_repair)
+        if (self.job/'out/local-repairs.json').exists():
+            m.addAction('撤销上次本地修复',self.undo_local_repair)
         m.addSeparator();m.addAction('检查报告',self.reports);m.addAction('运行日志',self.log)
         m.present()
     def md_menu(self):
@@ -346,6 +349,7 @@ class Window(QMainWindow):
         self.showtext('运行日志',head+(read(f)[-42000:] if f.exists() else '暂无记录'))
     def reports(self):
         files=[self.job/'quality/report.md',self.job/'digest/review_digest.md']
+        if tm.read(self.job/'quality/glyphs.json',{}):files.insert(0,self.job/'inbox/paper.rework.md')
         for pat in ['几何*.md','翻译后*.md']:
             files+=sorted((self.job/'server/translated/review').glob(pat),reverse=True)[:1]
         self.showtext('最近一次检查  ·  修改后需重新检查','\n\n'.join(read(p) for p in files if p.exists()) or '尚未运行检查。')
@@ -374,6 +378,8 @@ class Window(QMainWindow):
         self.discover()
         digest=j/'digest/review_digest_all.json'
         self.summary={int(it['seg']):it for it in data(digest)} if digest.exists() else {}
+        for k,reasons in tm.read(j/'quality/glyphs.json',{}).items():
+            self.summary[int(k)]=dict(severity='error',reason='；'.join(reasons))
         errors=sum(x['severity']=='error' for x in self.summary.values())
         version=tm.read(j/'final.json',{}).get('version')
         self.status.setText(f'{errors} 段有问题' if errors else f'第 {version} 版' if version and meta['state']=='已出稿' else meta.get('state','待审核'))
@@ -465,6 +471,25 @@ class Window(QMainWindow):
             for k in self.locked:self.draft[k]=self.source[k]
             self.dirty=True;self.flush();d.accept();self.start('check')
         r=row(v);r.addWidget(button('打开文本文件',file));r.addStretch();r.addWidget(button('导入并检查',accept,'primary'));d.exec()
+    def undo_local_repair(self):
+        self.flush()
+        record=self.job/'out/local-repairs.json'
+        name=tm.read(record,{}).get('backup','')
+        if not re.fullmatch(r'草稿备份-[0-9]+\.txt',name) or not (self.job/name).is_file():
+            return inform('未找到本地修复前的备份。')
+        if md_state(self.job)=='external':return inform('请先载入外部修改的 Markdown。')
+        if not confirm('恢复上次本地修复前的整份草稿？之后的修改会单独备份。'):return
+        rows=blocks(read(self.job/name))
+        if set(rows)!=set(self.source):return inform('备份与本篇段号不一致。')
+        self.backup()
+        self.draft=rows;self.cur=None;self.dirty=True;self.flush()
+        record.unlink(missing_ok=True)
+        self.start('check')
+    def local_repair(self):
+        self.flush()
+        if not (self.job/'draft.txt').exists():return inform('请先生成译稿。')
+        if confirm('按原页恢复已识别的代码块（包括代码注释），修复参数和标点并复查。会备份现有草稿，不调用在线服务。'):
+            self.start('localfix')
     def backup(self):
         p=self.job/'draft.txt'
         if p.exists():shutil.copyfile(p,self.job/('草稿备份-'+str(time.time_ns())+'.txt'))
@@ -490,7 +515,7 @@ class Window(QMainWindow):
     def start(self,mode):
         if self.proc:return
         self.flush();self.mode=mode;self.stopped=False;self.tail=''
-        msg={'mdrender':'正在从 Markdown 出稿','free':'正在免费试译','api':'正在翻译','check':'正在检查','extract':'正在提取','render':'正在出稿'}[mode]
+        msg={'localfix':'正在本地修复与复查','mdrender':'正在从 Markdown 出稿','free':'正在免费试译','api':'正在翻译','check':'正在检查','extract':'正在提取','render':'正在出稿'}[mode]
         self.state(msg);self.side.setEnabled(False);self.pages.setCurrentIndex(2);self.phase.setText(msg)
         self.hint.setText('文本发送至 '+urlsplit(self.cfg['url']).hostname if mode=='api' else '在线试译  ·  哔哩哔哩 / Bing' if mode=='free' else '正在本机处理，原文件保持不变。')
         p=QProcess(self);self.proc=p;p.setWorkingDirectory(str(self.job));p.setProcessChannelMode(QProcess.MergedChannels)
@@ -511,7 +536,7 @@ class Window(QMainWindow):
         if self.proc is None:return
         self.progress();self.proc.deleteLater();self.proc=None;self.side.setEnabled(True)
         ok=not self.stopped and code==0
-        s={'mdrender':'已出稿','free':'待审核','extract':'待翻译','api':'待审核','check':'待审核','render':'已出稿'}[self.mode] if ok else '已停止' if self.stopped else '需处理'
+        s={'localfix':'待审核','mdrender':'已出稿','free':'待审核','extract':'待翻译','api':'待审核','check':'待审核','render':'已出稿'}[self.mode] if ok else '已停止' if self.stopped else '需处理'
         self.state(s);self.hist.refresh(self.job,force=True)
         if (self.job/'source.sha').exists():self.load(self.job)
         else:self.home()

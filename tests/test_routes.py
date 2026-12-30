@@ -57,6 +57,38 @@ class Flow(unittest.TestCase):
             R.free(self.job)
         self.assertEqual(req.call_count,1)
         self.assertIn('仿生机器鱼',E.read(self.job/'out/paper.free.txt'))
+    def test_marker_repair(self):
+        src='A [[PG]] fish [[F_001]].'
+        with patch.object(R,'request',return_value='一条［［ pg ］］鱼[[f _ ００１]]。') as req:
+            self.assertEqual(R.translate_part(src,req),'一条[[PG]]鱼[[F_001]]。')
+            self.assertEqual(req.call_count,1)
+        replies=iter(['鱼。','一条QZX0000XZQ鱼QZX0001XZQ。'])
+        self.assertEqual(R.translate_part(src,lambda _:next(replies)),'一条[[PG]]鱼[[F_001]]。')
+        for bad in ['鱼','QZX0001XZQ鱼QZX0000XZQ','QZX0000XZQ鱼QZX0000XZQ']:
+            with self.assertRaises(R.MarkerError):R.translate_part(src,lambda _:bad)
+    def test_skip_and_resume(self):
+        def fake(name,part):
+            return 'Introduction' if 'Introduction' in part else '[[F_001]]游动。'
+        with patch.object(R,'request',fake),patch.object(R.time,'sleep'):
+            with self.assertRaises(ValueError):R.free(self.job)
+        state=E.data(self.job/'out/free-progress.json')
+        self.assertEqual(state['texts'],{'2':'仿生机器鱼游动。'})
+        self.assertEqual(state['failed'][0]['segment'],1)
+        self.assertFalse((self.job/'out/paper.free.txt').exists())
+        with patch.object(R,'request',return_value='引言') as req:R.free(self.job)
+        self.assertEqual(req.call_count,1)
+        self.assertEqual(E.read(self.job/'out/paper.free.txt'),E.read(self.job/'draft.txt'))
+    def test_live_batch(self):
+        import contextlib,io,shutil
+        tools=self.job/'tools'
+        shutil.copytree(root/'core/tools',tools)
+        E.save(tools/'translate_batch.py',"print('模型 offline | 7 段 / 2 批 | 术语表 0 条');print('  批 1/2 完成 (4 段)')")
+        E.save(tools/'runner.py',E.read(tools/'runner.py').split('if __name__')[0]+"\nrun_step('③分段翻译',[T_TR],[])")
+        output=io.StringIO()
+        with contextlib.chdir(self.job),contextlib.redirect_stdout(output),patch.dict(os.environ,PYTHONUTF8='1'):
+            self.assertEqual(E.tool('runner'),0)
+        self.assertIn('>> 正文翻译 · 7 段，共 2 批',output.getvalue())
+        self.assertIn('>> 正文翻译 · 已处理 1 / 2 批',output.getvalue())
     def test_reject(self):
         with patch.object(R,'request',side_effect=R.Refusal) as req:
             with self.assertRaises(R.Refusal):R.free(self.job)

@@ -21,6 +21,7 @@ from tenacity import retry, wait_fixed
 # Desktop: local, document-bound translation provider.
 from types import SimpleNamespace
 desktop_replay = None
+desktop_code = set()
 
 log = logging.getLogger(__name__)
 
@@ -412,6 +413,7 @@ class TranslateConverter(PDFConverterEx):
         # 段落
         sstk: list[str] = []            # 段落文字栈
         pstk: list[Paragraph] = []      # 段落属性栈
+        original_chars = []
         ink: list[list[list[float]]] = []   # [v29] 与 pstk 平行: 每段的「紧致墨迹行框」组
         pcls: list[int] = []            # [v30] 与 pstk 平行: 每段的版面类别(见 GRAPHIC_CLS)
         plines: list[list[tuple]] = []  # [v31] 与 pstk 平行: 每段原文换行点 [(str偏移, x, y), ...]
@@ -657,6 +659,7 @@ class TranslateConverter(PDFConverterEx):
                             plines[-1].append((len(sstk[-1]), child.x0, child.y0))  # [v31] 行位(偏移指向新行首 token)
                             plboxes[-1].append([child.x0, child.y0, child.x1, child.y1])  # [v32] 新行盒
                     else:                           # 根据当前字符构建一个新的段落
+                        original_chars.append([])
                         sstk.append("")
                         pstk.append(Paragraph(child.y0, child.x0, child.x0, child.x0, child.y0, child.y1, child.size, False))
                         ink.append([])              # [v29] 段落的墨迹行框组
@@ -696,6 +699,7 @@ class TranslateConverter(PDFConverterEx):
                         vfix = child.y0 - xt.y0
                     vstk.append(child)
                 # 更新段落边界，因为段落内换行之后可能是公式开头，所以要在外边处理
+                original_chars[-1].append(child)
                 pstk[-1].x0 = min(pstk[-1].x0, child.x0)
                 pstk[-1].x1 = max(pstk[-1].x1, child.x1)
                 pstk[-1].y0 = min(pstk[-1].y0, child.y0)
@@ -868,6 +872,12 @@ class TranslateConverter(PDFConverterEx):
                 plines[pid:pid + 1] = new_pl
                 plboxes[pid:pid + 1] = new_pb
                 pcls[pid:pid + 1] = new_pc
+                split_chars = [[] for _ in ranges]
+                for char in original_chars[pid]:
+                    cy = (char.y0 + char.y1)/2
+                    k = min(range(nseg),key=lambda j:max(0,ranges[j][0]-cy,cy-ranges[j][1]))
+                    split_chars[k].append(char)
+                original_chars[pid:pid+1] = split_chars
                 ink[pid:pid + 1] = per
 
         _split_list_paragraphs()
@@ -1286,8 +1296,93 @@ class TranslateConverter(PDFConverterEx):
             varcls.append(varcls[a]);varf.append(0)
             vlen.append(max(ch.x1 for ch in parts)-parts[0].x0)
             return "{v%d}"%(len(var)-1)
+        def stacked(up, down, rule):
+            if not up or not down:
+                return False
+            (l,y),(r,y2)=rule.pts[:2]
+            x1,y1=up[0].matrix[4:6]
+            x2,y3=down[0].matrix[4:6]
+            return (abs(y-y2)<.1 and l-.5<=x1<r and l-.5<=x2<r
+                    and y3<y<y1 and y1-y3<16)
+
+        joined_bars = {}
+        def combine(a, chars, rules):
+            parts=var[a]+chars
+            var.append(parts)
+            varl.append(varl[a]+rules)
+            varcls.append(varcls[a])
+            varf.append(0)
+            vlen.append(max(ch.x1 for ch in parts)-parts[0].x0)
+            joined_bars[len(var)-1] = parts[0].matrix[5]-varl[a][0].pts[0][1]
+            return '{v%d}'%(len(var)-1)
+
+        # Match adjacent pairs with lookahead so an unrelated preceding
+        # placeholder cannot consume the numerator.
+        def inline_pair(m):
+            a,b=map(int,m.groups())
+            if b==a+1 and len(varl[a])==1 and stacked(var[a],var[b],varl[a][0]):
+                return combine(a,var[b],varl[b])
+            return m[0]
+
+        pair=r'\{v(\d+)\}\s*\{v(\d+)\}'
+        def join_pairs(row):
+            start=0
+            while (m:=re.search(pair,row[start:])):
+                replacement=inline_pair(m)
+                if replacement==m[0]:
+                    start+=m.start()+1
+                else:
+                    row=row[:start+m.start()]+replacement+row[start+m.end():]
+                    start+=m.start()+len(replacement)
+            return row
+
+        # The parser may split a product of two fractions across five
+        # segments. Verify both bars and every intervening run before moving.
+        for i in range(len(news)-4):
+            last=re.search(r'\{v(\d+)\}\s*$',news[i])
+            if not last or not re.search('[一-鿿]',news[i]):
+                continue
+            a=int(last[1])
+            if (len(varl[a])!=1 or news[i+1].strip()!='{v%d}'%(a+1)
+                    or news[i+2].strip()!='{v%d}'%(a+2)
+                    or news[i+4].strip()!='{v%d}'%(a+3)
+                    or not re.fullmatch('[A-Za-z]{1,4}',news[i+3])
+                    or news[i+3]!=sstk[i+3] or not stacked(var[a],var[a+1],varl[a][0])):
+                continue
+            mid=var[a+2]
+            upper=original_chars[i+3]
+            lower=var[a+3]
+            if not mid or not re.fullmatch(r'×\d*',''.join(c.get_text() for c in mid)):
+                continue
+            line=next((l for l in lstk if stacked(upper,lower,l)
+                       and abs(l.pts[0][1]-varl[a][0].pts[0][1])<1
+                       and 0<l.pts[0][0]-varl[a][0].pts[1][0]<40),None)
+            if line is None or any(varl[a+1:a+4]):
+                continue
+            lstk.remove(line)
+            news[i]=news[i][:last.start()]+combine(a,var[a+1]+mid+upper+lower,[line])
+            news[i+1:i+5]=['']*4
+            if (i+5<len(news) and re.fullmatch(r'[一-鿿]{1,5}[。；]',news[i+5])
+                    and abs(pstk[i+5].y-mid[0].y0)<pstk[i].size
+                    and 0<=pstk[i+5].x-line.pts[1][0]<pstk[i].size):
+                news[i]+=news[i+5]
+                news[i+5]=''
+
         for id, new in enumerate(news):
+            if id in desktop_code and not _scan_page:
+                # Reuse the exact PDF text matrices. Draft line separators are
+                # metadata, never characters to draw with the Chinese font.
+                for ch in original_chars[id]:
+                    m, fs, sc = glyph_geometry(ch)
+                    font = self.fontid[ch.font]
+                    ops_list.append(gen_op_txt_geom(font,fs,m,m[4],m[5],raw_string(font,chr(ch.cid)),sc))
+                for n in re.findall(r'\{v(\d+)\}',sstk[id]):
+                    for rule in varl[int(n)]:
+                        (x,y),(u,v)=rule.pts[:2]
+                        ops_list.append(gen_op_line(x,y,u-x,v-y,rule.linewidth))
+                continue
             if any('\u4e00'<=ch<='\u9fff' for ch in new):
+                new=join_pairs(new)
                 new=re.sub(r"\{v(\d+)\}\s*\{v(\d+)\}\s*\{v(\d+)\}",join_fraction,new)
             if _scan_page and pcls[id] <= self.GRAPHIC_CLS:
                 # [v30 扫描件图/表区] 该段落在图/表区(figure/table)。扫描页的可见内容
@@ -1370,6 +1465,16 @@ class TranslateConverter(PDFConverterEx):
                         lead = anchor-left + .16*size
                         adv = max(adv,right-anchor) + lead + .16*size
                 reserve = adv
+                # Reserve a full identifier before emitting its first letter.
+                # Fall back to character wrapping only for over-wide tokens.
+                if translated and not vy_regex and ch.isascii() and (ch.isalnum() or ch=='_'):
+                    if ptr==1 or not re.match('[A-Za-z0-9_]',new[ptr-2]):
+                        tail=re.match(r'[A-Za-z0-9_]*',new[ptr:])[0]
+                        width=adv+sum(self.fontmap['tiro'].char_width(ord(c))*size for c in tail)
+                        if tail and new[ptr+len(tail):ptr+len(tail)+1] in set(closing):
+                            width+=size
+                        if width<=x1-_indent:
+                            reserve=max(reserve,width)
                 if translated and not vy_regex and ch in '[［':
                     # Mixed punctuation expansion also produces [{vN}]。
                     cite = re.match(r'(?:[\d,，、 –—\-]|\{v\d+\})+[\]］][。，；：！？]?',new[ptr:])
@@ -1408,6 +1513,9 @@ class TranslateConverter(PDFConverterEx):
                     fix = 0
                     if fcur is not None:  # 段落内公式修正纵向偏移
                         fix = varf[vid]
+                    if vid in joined_bars:
+                        # Center the bar on the math axis of this line.
+                        fix = joined_bars[vid]+.27*size
                     # [v30 扫描件图/表区] 该公式组整组落在图/表区(cls=-1): 组内字符是覆盖式位图
                     # 里已有内容的**隐形 OCR 复本**(源文整页只有一条 3 Tr)。重绘它只会把组内字符
                     # 按本段落落位偏移到别处、并把 Tr 由 3 变 0 变成可见黑字 —— 这就是重影。

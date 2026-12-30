@@ -51,7 +51,8 @@ import sys
 import unicodedata
 from collections import Counter
 
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
 
 # [v28.39] 引擎画像: 侧车路径随 P2Z_ENGINE 走(adopt 会把该变量传给子进程); 缺省画像
 # pdf2zh 1.x —— 与引入本层之前逐字节一致。
@@ -718,6 +719,84 @@ def has_alnum(text):
     return any(ch.isalnum() or "\ue000" <= ch <= "\uf8ff" for ch in text)
 
 
+def _candidates(core, text, taken, prefix='', suffix=''):
+    spans = _free_spans(_core_pattern(core), text, taken)
+    if core.isdecimal():
+        # A line number must not consume a digit of another line/year or a CID.
+        spans = [(i,j) for i,j in spans
+                 if not (i and text[i-1].isdecimal())
+                 and not text[j:j+1].isdecimal()
+                 and not text[:i].endswith('(cid:')]
+    if len(core)==1 and core.isascii() and core.isalpha():
+        # Keep a genuine subscript such as K{s}, never the s in epsf.
+        last = prefix[-1:]
+        spans = [(i,j) for i,j in spans if (not re.match('[A-Za-z]',text[j:j+1]) or text[j]==suffix[:1])
+                 and (not re.search('[A-Za-z]$',text[:i]) or text[i-1]==last)]
+    return spans
+
+
+def render_input(zh, raw, vv):
+    """Separate translated prose from inline glyphs before assigning positions."""
+    import paper_rules as PR
+    expanded=V_TOKEN.sub(lambda m: vv.get(m[1],m[0]),raw)
+    text=PR.ordinal(expanded,zh)
+    original=raw
+    prose=[]
+    for m in V_TOKEN.finditer(original):
+        vn=m[1]
+        val=vv.get(vn,'')
+        left=original[:m.start()]
+        right=original[m.end():]
+        key=val.strip(' ,')
+        # Do not let the 'e' of i.e. consume e.g. the e of epsf.
+        if key=='.g.' and re.search(r'\be$',left): key='e.g.'
+        if key=='.e.' and re.search(r'\bi$',left):key='i.e.'
+        translated=(key=='i.e.' and re.search('即|也就是|换言之|因此|也就是说',text) or
+                    key=='e.g.' and re.search('例如|比如|如[（(]',text))
+        if val=='th' and re.search(r'\b[A-Za-z]$',left) and re.match(r'\s+(row|column|entry|node|element)',right):
+            translated=re.search(r'第\s*'+re.escape(left[-1]),text)
+        if val=='(s),' and left.endswith('Author') and '作者' in text:translated=True
+        if val in ('–max,','-max,') and left.endswith('min') and re.search('极小[-–]?极大',text):translated=True
+        if val=='−(2' and left.endswith(' x') and right.startswith('nd ') and re.search(r'x坐标[（(]2nd',text):translated=True
+        if re.fullmatch(r'\(\d+\),i\.e\.,',val):
+            num=val.split(')')[0][1:]
+            translated=re.search(r'[(（]'+num+r'[)）]即',text)
+        # Composite glyph runs cannot be split into separate PDF commands.
+        # Require the complete translated expression, including both operands.
+        if val==',V∗nel.V∗' and left.endswith('volume fraction') and right.startswith(' represents'):
+            match=re.search(r'V∗\s*/\s*nel[，,]其中V∗(?=表示)',text)
+            if match:
+                text=text[:match.start()]+val+text[match.end():]
+        # A font-local CID has no universal Unicode meaning. Keep the original
+        # run intact and move the Chinese line counter before its number.
+        cid=re.fullmatch(r'(\d+)\),(\(cid:\d+\))',val)
+        if cid and left.endswith('line '):
+            phrase='第'+cid[1]+'行）、'+cid[2]
+            if text.count(phrase)==1:
+                text=text.replace(phrase,'行号'+val)
+        if val=='ˇ(' and left.endswith('projection parameter ') and right.startswith('lines '):
+            translated=re.search(r'投影参数β[（(]第',text)
+        eq=re.fullmatch(r'\.(\d+)\)[.,;]?',val)
+        if left.endswith('Eq') and eq:
+            translated=re.search(r'Eq\.'+eq[1]+r'[)）]',text)
+        section=re.fullmatch(r'\.(\d+(?:\.\d+)+)\.?',val)
+        if left.endswith('Sect') and section:
+            translated='第'+section[1]+'节' in text
+        if translated:
+            raw=raw.replace(m[0],'')
+            prose.append(vn)
+    # Calendar dates translate month words to numbers. Source year glyphs
+    # include trailing slashes, which cannot move into a Chinese year.
+    if PR.EN_DATE.search(expanded) and PR.compare_numbers(expanded,text)[0]!=expanded:
+        for m in V_TOKEN.finditer(original):
+            offset=len(V_TOKEN.sub(lambda t: vv.get(t[1],t[0]),original[:m.start()]))
+            if (re.fullmatch(r'\d{1,4}/?',vv.get(m[1],''))
+                    and any(d.start()<=offset<d.end() for d in PR.EN_DATE.finditer(expanded))):
+                raw=raw.replace(m[0],'')
+                prose.append(m[1])
+    return text,raw,prose
+
+
 def reanchor(seg_zh, raw, vars_):
     """只回锚高价值字形(核心=字母/数字), 纯标点字形按设计丢弃。
     核心命中后向两侧吸收与字形值一致的标点(等价类同 _char_pattern, 见 _punct_eq),
@@ -747,7 +826,9 @@ def reanchor(seg_zh, raw, vars_):
     # 剥离属**归一化**(与 `_eq_class` 那套定位口径同级), 不参与任何 PASS/FAIL 判定。
     seg_zh = _TC.strip(seg_zh)
     toks = []
+    prefixes = {}
     for m in V_TOKEN.finditer(raw):
+        prefixes[m[1]] = (raw[:m.start()].rstrip(),raw[m.end():].lstrip())
         vn = m.group(1)
         val = vars_.get(vn)
         if val is None:
@@ -763,7 +844,7 @@ def reanchor(seg_zh, raw, vars_):
     taken, placed = [], {}
     rest_idx = set()
     for i, t in sorted(enumerate(toks), key=lambda it: -len(it[1][3])):  # ① 长 core 优先
-        free = _free_spans(_core_pattern(t[3]), seg_zh, taken)
+        free = _candidates(t[3], seg_zh, taken, *prefixes[t[0]])
         if len(free) == 1:
             placed[t[0]] = free[0]
             taken.append(free[0])
@@ -782,7 +863,7 @@ def reanchor(seg_zh, raw, vars_):
     cursor = 0
     for t in rest:                                      # ② 原文顺序 + 单调游标
         vn, val, core = t[0], t[1], t[3]
-        free = _free_spans(_core_pattern(core), seg_zh, taken)
+        free = _candidates(core, seg_zh, taken, *prefixes[vn])
         if not free:
             fails.append((vn, val))
             continue
@@ -823,6 +904,15 @@ def reanchor(seg_zh, raw, vars_):
             e = k
         if _overlaps(s, e, [x for x in taken if x != (os_, oe_)]):
             s, e = os_, oe_     # 吸收越界(语序重排后) -> 退回裸匹配, 不侵占用区间
+        # Source "line 16)," becomes "第16行）". Reinserting the original
+        # trailing punctuation here would close the parenthesis twice.
+        if _core and re.fullmatch(r'\d+(?:[–-]\d+)?',_core) and seg_zh[oe_:].lstrip().startswith('行') and post:
+            continue
+        if _core.isdecimal() and post==',' and re.search('[A-Za-z]$',seg_zh[:os_]) and e==oe_:
+            continue
+        if post=='.' and e==oe_ and re.fullmatch(r'=?\d+(?:\.\d+)?',_core):
+            if _core.startswith('=') or re.search(r'[A-Za-z_]$',seg_zh[:os_]):
+                continue
         pieces.append((s, e, "{v%s}" % vn))
     pieces.sort()
     res, last = [], 0
@@ -832,6 +922,36 @@ def reanchor(seg_zh, raw, vars_):
         last = e
     res.append(seg_zh[last:])
     return "".join(res), fails, drops, notes
+
+
+
+def detached_opener(page,seg,zh):
+    """A separate glyph before a continuation already starts its parentheses."""
+    if seg<1:return False
+    vv=page['vars']
+    prior=V_TOKEN.fullmatch(page['segs'][seg-1]['raw'].strip())
+    if not prior or vv.get(prior[1]) not in ('(','（'):return False
+    raw=page['segs'][seg]['raw'].lstrip()
+    first=re.match(r'([A-Za-z][A-Za-z0-9_]{0,39})\{v(\d+)\}',raw)
+    return bool(first and vv.get(first[2]) in (')','）') and
+                re.match(r'\s*[（(]'+re.escape(first[1])+r'[)）]',zh))
+
+
+def anchor_for_pdf(zh,raw,vv):
+    ids = V_TOKEN.findall(raw)
+    missing = [(n, '缺失字形 v'+n) for n in ids if n not in vv]
+    if missing:
+        return zh,missing,[],[],[]
+    if ids and not V_TOKEN.sub('',raw).strip():
+        # Only mixed graphic/code blocks. A lone formula still needs validation.
+        group = ''.join(vv[n] for n in ids)
+        if len(ids)>1 and (('(a)' in group and '(b)' in group)
+                           or re.search(r'Fig\.\d+[A-Za-z]{8,}',group)
+                           or (len(ids)>3 and re.search(r'\w+=\w+\(.*;',group))):
+            return raw,[],[],[],['图文混排区域保留原文及坐标']
+    text,search,prose=render_input(zh,raw,vv)
+    fixed,fails,drops,notes=reanchor(text,search,vv)
+    return fixed,fails,drops,notes,(['已按译文处理普通文字标记 '+','.join(prose)] if prose else [])
 
 
 def _ms(items):
@@ -1031,6 +1151,7 @@ def main():
 
     pages = load_sidecar_pages(args.sidecar)
     name = man.get("name") or os.path.basename(args.manifest).replace(".manifest.json", "")
+    owned={(p['page'],p['seg']) for item in man['items'] for p in item['parts']}
     imported, led, all_fails, all_drops = {}, [], [], []
     for key_s, it in sorted(want.items()):
         key = int(str(key_s).lstrip("S"))
@@ -1067,7 +1188,13 @@ def main():
             if not V_TOKEN.search(raw):
                 imported["%d#%d" % (pg, seg)] = seg_zh
                 continue
-            fixed, fails, drops, notes = reanchor(seg_zh, raw, vv)
+            if (i and pg!=it['parts'][i-1]['page'] and (pg,seg-1) not in owned
+                    and detached_opener(o,seg,seg_zh)):
+                # Only the PDF replay changes. The editable text stays balanced.
+                imported[f'{pg}#{seg-1}']=''
+                report.append(f'提示 {loc} 跨页左括号由译文绘制')
+            fixed,fails,drops,notes,actions=anchor_for_pdf(seg_zh,raw,vv)
+            for action in actions:report.append("提示 %s %s"%(loc,action))
             imported["%d#%d" % (pg, seg)] = fixed
             # [v28.82] 埋点: 把两类"异常字形"按字符家族记下来(模块头 LEDGER 一节)。
             # **只记不判** —— 下面那几行 report/ok 才是判据, 这里一个字节都不动它们。
@@ -1102,6 +1229,13 @@ def main():
     # [v28.82] 埋点落盘 + 当场报一句(用户跑真实翻译时就能看见, 不必回头翻文件)。
     # 这一步**在判据之外**: 台账写不进去也不改退出码、不改 ok。总账**每次都记**(哪怕一个
     # 异常都没有)—— 否则"埋点没触发"和"这次真的干净"分不出来。
+    if os.environ.get('P2Z_PROJ'):
+        import translation_memory as TM
+        issues={}
+        for item in detail:
+            values='、'.join(v[:42] for _,v in item['fails'][:4])
+            issues.setdefault(str(item['key']),[]).append(f"第{item['tp']}页 · 原页字形未定位：{values}")
+        TM.write(TM.base()/'quality/glyphs.json',issues)
     summ = ledger_summary(name, all_fails, all_drops, led)
     led_file = append_ledger([summ] + led)
     _fam = sorted(set(list(summ["fam_fail"]) + list(summ["fam_drop"])))

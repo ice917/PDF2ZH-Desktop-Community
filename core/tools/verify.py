@@ -31,6 +31,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import paper_rules as PR
 import adopt as A                                    # noqa: E402
 import seg_import as SI                              # noqa: E402
 import translate_batch as T                          # noqa: E402
@@ -131,12 +132,21 @@ def v2_symbols(src, dst):
         for ph, orig in table:
             if orig == "⋮":
                 continue
+            if PR.param_list(src[k]) and PR.PARAM.fullmatch(orig):
+                continue  # Compare parameter names and values in V3.
+            if PR.INLINE.fullmatch(orig) and PR.compact(orig) in PR.compact(dst[k]):continue
+            if re.fullmatch(r'(?:=[+-]?\d+(?:\.\d+)?|[A-Za-z_]+\d+)',orig):
+                left='' if orig.startswith('=') else r'(?<![A-Za-z0-9_])'
+                if not re.search(left+re.escape(orig)+r'(?![A-Za-z0-9_]|\.\d)',dst[k]):
+                    bad.append(orig[:24])
+                continue
             if dst[k].count(orig) < 1:
                 bad.append(orig[:24])
         if bad:
             v.append((k, "V2", "受保护片段未回填(%d): %s"
                       % (len(bad), "; ".join(bad[:8]))))
     return v
+
 
 
 def v3_numbers(src, dst):
@@ -148,7 +158,14 @@ def v3_numbers(src, dst):
         if not src[k].strip() or not dst[k].strip():
             continue          # 空译文归 V4(截断/留空), 在这里再报一遍只会把同一条错放三处
         is_tbl = T.is_table(src[k])
-        for item in A.diff_invariants(src[k], dst[k]):
+        compared=PR.compare_numbers(src[k],dst[k])
+        if PR.EN_DATE.search(src[k]) and PR.ZH_DATE.search(dst[k]) and re.match(r'^(Received|Revised|Accepted|Published online)\s*:',src[k]):
+            if compared[0]==src[k]:
+                v.append((k,'V3','出版日期不符，请核对年月日及顺序'))
+                continue
+        if PR.param_list(src[k]) and PR.parameters(src[k])!=PR.parameters(dst[k]):
+            v.append((k,'V3','参数名、赋值符号或参数值改变，请按原文核对'))
+        for item in A.diff_invariants(*compared):
             kind, a, b = item
             if is_tbl:
                 tbl.append(k)
@@ -213,10 +230,11 @@ def v6_untranslated(src, dst):
             continue
         if T.is_table(s):
             continue          # 表格段英文专名/数字本来就占大头, 中文占比不具判别力
-        # 排掉受保护片段, 否则公式串会被当成"英文残留"
-        masked, table = T.protect(s)
-        for ph, orig in table:
-            masked = masked.replace(ph, " ")
+        # Remove supported bilingual term annotations from the language test only.
+        t=PR.annotations(s,t)
+        if PR.param_list(s):
+            t=PR.PARAM.sub('',t)
+            t=re.sub(r'[、，；,;\s]+','',t)
         cjk = len(CJK_RE.findall(t))
         ratio = cjk / float(max(1, len(t)))
         if ratio < CJK_MIN_RATIO:
@@ -400,6 +418,21 @@ def main():
 
     violations, notes = [], []
     violations += v1_structure(src, dst)
+    import translation_memory as TM
+    # Existing human drafts can legitimately elide repeated subjects.
+    # Surface these for review without silently rewriting user text.
+    identifiers=PR.identifiers(TM.base(),src)
+    for k,_,msg in PR.identifier_errors(identifiers,dst):
+        notes.append(f'S{k} 请核对变量 · {msg}')
+    codes=PR.current(TM.base(),src)
+    mixed=PR.mixed_map(TM.base(),src)
+    for k,text in codes.items():
+        if dst.get(k)!=text:violations.append((k,'V2','代码与原页不一致，请使用本地修复并复查'))
+    src_all=src
+    dst_all=dst
+    src={k:PR.restore_inline(v,mixed.get(k,[])) for k,v in src.items() if k not in codes}
+    dst={k:v for k,v in dst.items() if k not in codes}
+    if codes:notes.append('已逐段对照原页保护代码 %d 段'%len(codes))
     violations += v2_symbols(src, dst)
     v3, n3 = v3_numbers(src, dst)
     violations += v3
@@ -414,10 +447,10 @@ def main():
     translated = {k:dst[k] for k in prose if k in dst}
     import domain_terms as DT
     plan=DT.saved_plan()
+    plan=dict(plan,segments={k:v for k,v in plan['segments'].items() if int(k) not in codes})
     v5,n5=DT.check(plan,translated)
     violations += v5
     notes += n5
-    import translation_memory as TM
     seam_errors,seam_notes=TM.seam_checks(prose,translated)
     violations+=seam_errors
     notes+=seam_notes
@@ -438,6 +471,7 @@ def main():
     violations += v7
     notes += n7
 
+    src,dst=src_all,dst_all
     covered = sum(1 for k in src if dst.get(k, "").strip())
     outdir = args.out or os.path.join(
         REVIEW_DIR, "verify_" + re.sub(r"[^\w\-]+", "_", stem)[:40])

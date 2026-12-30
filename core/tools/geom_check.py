@@ -130,6 +130,36 @@ def _span_match(a, b):
     return all(abs(x - y) <= 1.5 for x, y in zip(ba, bb))
 
 
+def translated_ordinals(before, after, size):
+    """Account only for superscript th in translated i-th rows/columns/nodes."""
+    import re
+    from collections import Counter
+    from unicodedata import normalize
+    def small(chars):
+        return Counter((c['font'],round(c['size'],1),c['c']) for c in chars if c['size']<.85*size)
+    zh=normalize('NFKC',''.join(c['c'] for c in after))
+    expected=small(before)
+    count=0
+    for i in range(1,len(before)-1):
+        t,h=before[i:i+2]
+        if t['c']!='t' or h['c']!='h' or max(t['size'],h['size'])>=.85*size:
+            continue
+        base=before[i-1]
+        if base['origin'][1]<=t['origin'][1] or base['size']<.85*size:
+            continue
+        name=base['c']
+        tail=''.join(c['c'] for c in before[i+2:i+9])
+        for en,cn in [('row','行'),('column','列'),('node','个?节点')]:
+            if re.fullmatch('[A-Za-z]',name) and tail.startswith(en):
+                zh,n=re.subn('第'+name+cn,'',zh,count=1)
+                if n:
+                    for c in (t,h):
+                        expected[(c['font'],round(c['size'],1),c['c'])]-=1
+                    count+=1
+                break
+    return count>0 and expected==small(after)
+
+
 def small_prose_change(before, after, size):
     """Only allow prose reflow at a matching type size. Require exact math glyph counts."""
     from collections import Counter
@@ -268,7 +298,7 @@ def check_page(orig_page, out_page, pno):
         n_small = sum(1 for c in nc if c["size"] < 0.85 * o_med)
         stats["orig_small"], stats["out_small"] = o_small, n_small
         tol = max(3, int(math.ceil(0.05 * o_small)))
-        if abs(n_small - o_small) > tol and not small_prose_change(oc,nc,o_med):
+        if abs(n_small - o_small) > tol and not small_prose_change(oc,nc,o_med) and not translated_ordinals(oc,nc,o_med):
             findings.append(
                 "小字号字形数量漂移: <0.85×原文中位(%.2fpt) 原文%d个 -> 译文%d个"
                 "(容差%d)" % (o_med, o_small, n_small, tol))

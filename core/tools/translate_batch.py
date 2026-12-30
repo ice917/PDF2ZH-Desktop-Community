@@ -22,6 +22,8 @@ import translation_memory as TM
 _SOURCE={}
 _LOCKED=set()
 import datetime
+from pathlib import Path
+import paper_rules as PR
 import io
 import json
 import os
@@ -115,7 +117,7 @@ def _protected(tok, table_mode=False):
     return bool(re.search(r"[A-Za-z]", core))              # 3D / COVID-19 / W1 / E4; 纯数字放行
 
 
-def protect(text, table_mode=False):
+def protect(text, table_mode=False, identifiers=()):
     """-> (带占位符的文本, [(占位符, 原文片段)])。
 
     三步, 顺序不能换:
@@ -134,7 +136,18 @@ def protect(text, table_mode=False):
         table.append((ph, orig))
         return ph
 
-    cur = text.replace("⋮", PAGE_MARK)
+    cur = text
+    # Offsets are measured on the unmodified source, before inserting [[PG]].
+    for i,j,name in reversed(identifiers):
+        if cur[i:j]!=name:
+            raise ValueError('变量保护位置已变化，请重新提取')
+        if any(m.start()<=i<m.end() for m in PR.INLINE.finditer(text)):continue
+        if PR.param_list(text) and any(m.start()<=i<m.end() for m in PR.PARAM.finditer(text)):continue
+        cur=cur[:i]+add(name)+cur[j:]
+    cur = cur.replace("⋮", PAGE_MARK)
+    cur = PR.INLINE.sub(lambda m:add(m[0]),cur)
+    if PR.param_list(text):
+        cur=PR.PARAM.sub(lambda m:add(m[0]),cur)
     for _ in range(cur.count(PAGE_MARK)):
         table.append((PAGE_MARK, "⋮"))
     cur = re.sub(r"\[\[M\d+\]\]", lambda m: add(m.group(0)), cur)
@@ -149,7 +162,11 @@ def protect(text, table_mode=False):
         if prefix:
             out.append(prefix[1])
             tok=tok[prefix.end():]
+        # A sentence stop is not part of an assignment or numbered identifier.
+        stop = tok.endswith('.') and re.fullmatch(r'(?:=[+-]?\d+(?:\.\d+)?|[A-Za-z_]+\d+)\.',tok)
+        if stop:tok=tok[:-1]
         out.append(tok if PH_RE.fullmatch(tok) else (add(tok) if _protected(tok, table_mode) else tok))
+        if stop:out.append('.')
         last = m.end()
     out.append(cur[last:])
     final = "".join(out)
@@ -163,6 +180,30 @@ def protect(text, table_mode=False):
     mapping = {old: "[[F_%03d]]" % (i + 1) for i, old in enumerate(seq)}
     final = PH_RE.sub(lambda m: mapping.get(m.group(0), m.group(0)), final)
     return final, [(mapping.get(ph, ph), orig) for ph, orig in table]
+
+
+def marker_issue(masked,reply,table,identifiers=()):
+    """Compare movable variables within intervals bounded by fixed tokens."""
+    from collections import Counter
+    names={name for _,_,name in identifiers}
+    movable={ph for ph,value in table if value in names}
+    expected=PH_RE.findall(masked)
+    actual=PH_RE.findall(reply)
+    if expected==actual:return ''
+    missing=Counter(expected)-Counter(actual)
+    extra=Counter(actual)-Counter(expected)
+    if missing or extra:
+        return '标记核对失败 '+' '.join(
+            label+' '+','.join(counts) for label,counts in [('缺少',missing),('多出',extra)] if counts)
+    def signature(tags):
+        result=[Counter()]
+        for tag in tags:
+            if tag in movable:result[-1][tag]+=1
+            else:result.extend([tag,Counter()])
+        return result
+    if signature(expected)!=signature(actual):
+        return '公式或分页标记顺序改变，变量不得跨越公式或分页符'
+    return ''
 
 
 def restore(text, table):
@@ -321,6 +362,7 @@ def make_prompt(batch, window, pack, terms, route_name, lessons_text=""):
     parts += ["【术语表】优先于画像推测，按段号对应，勿将提示写入译文。", DT.api_hints(batch,pack), ""]
     if _SOURCE:
         parts.append(TM.hints(batch,_SOURCE,_LOCKED))
+    parts.append("跨页段按完整句子理解，[[PG]] 留在对应的语义分界，勿另起段。")
     parts.append("【待译段落】")
     for k, masked in batch:
         parts.append("<<<SEG %s>>>" % k)
@@ -390,27 +432,17 @@ def out_meta(path):
 
 
 def chunk(segs):
-    """按字符/段数切批, 保持原顺序。单段超预算时独占一批(不切段: 段是校验单位)。"""
-    out, cur, size = [], [], 0
-    for k, t in segs:
-        if cur and (size + len(t) > BATCH_CHARS or len(cur) >= BATCH_SEGS):
-            out.append(cur)
-            cur, size = [], 0
-        cur.append((k, t))
-        size += len(t)
-    if cur:
-        out.append(cur)
-    return out
+    return list(PR.groups(segs,BATCH_SEGS,BATCH_CHARS))
 
 
 def translate_seg(key, masked, table, pack, terms, window, rname, cfg, attempt_note="",
-                  lessons_text=""):
+                  lessons_text="", identifiers=()):
     """单段调用(整批格式坏或段内修复时用)。返回 (还原后的译文, 是否成功, 备注)。"""
     prompt = make_prompt([(key, masked)], window, pack, terms, rname, lessons_text)
     if attempt_note:
         prompt += "\n【上一版的问题, 必须改掉】\n" + attempt_note + "\n"
     text = L.chat(prompt, cfg=cfg, temperature=TEMP_REPAIR, thinking=False)
-    body = text.strip()
+    body = PR.markers(text.strip())
     m = SEG_MARK_RE.search(body)
     if m:
         body = body[m.end():].strip()
@@ -419,7 +451,8 @@ def translate_seg(key, masked, table, pack, terms, window, rname, cfg, attempt_n
         return "", False, "空译文"
     if (m and m.group(1)!=str(key)) or SEG_MARK_RE.search(body):
         return "",False,"单段回复编号异常"
-    if PH_RE.findall(masked)!=PH_RE.findall(body):return "",False,"公式或分页标记数量、顺序不符"
+    issue=marker_issue(masked,body,table,identifiers)
+    if issue:return "",False,issue
     body, missing = restore(body, table)
     if missing:
         return body, True, "占位符丢失 %s" % ",".join(missing)
@@ -462,14 +495,19 @@ def run(payload, args):
             return 2
         print("修复模式: %d 段(原因来自 verify repair.json)" % len(segs))
     done = load_existing(out_path) if args.resume else {}
+    if args.repair and not done:
+        print("修复模式找不到底稿，已停止",file=sys.stderr)
+        return 2
     with open(os.path.join(os.environ["P2Z_INBOX"],"paper.manifest.json"),encoding="utf8") as f:
         locked = {int(it["key"][1:]) for it in json.load(f)["items"] if it.get("dnt")}
+    original=dict(all_segs)
+    identifiers=PR.identifiers(TM.base(),original)
+    codes=PR.current(TM.base(),original)
+    mixed=PR.mixed_map(TM.base(),original)
     done.update({k:v for k,v in all_segs if k in locked})
+    locked.update(codes)
+    done.update(codes)
     segs = [(k,t) for k,t in segs if k not in locked]
-    if args.repair and not done:
-        # 修复模式要拿旧稿当底: 底稿不存在会写出一个几乎全空的文件
-        print("修复模式找不到底稿 %s; 请用 --out 指向已有译文" % out_path, file=sys.stderr)
-        return 2
     todo = [(k, t) for k, t in segs if not str(done.get(k, "")).strip() or k in repair]
     if len(todo) < len(segs):
         print("--resume: 跳过已译 %d 段, 待译 %d 段" % (len(segs) - len(todo), len(todo)))
@@ -481,15 +519,18 @@ def run(payload, args):
     lessons_text = LES.glyph_block()      # 全篇固定, 放固定前缀; 不随批变化
     if not args.repair and not args.dry_run:
         memory=TM.Memory(cfg,all_segs,pack,lessons_text,DT.saved_plan())
-        done.update(memory.reuse())
+        done.update({k:v for k,v in memory.reuse().items() if k not in locked})
         todo=[(k,t) for k,t in todo if k not in memory.hits]
         print("本地复用 %d/%d 段"%(len(memory.hits),len(memory.keys)))
     # Keep the original batch boundaries even when only a single term changed.
-    want={k for k,_ in todo}
+    dupes={} if args.repair else PR.aliases(todo,original,DT.saved_plan(),locked)
+    want={k for k,_ in todo if k not in dupes}
     batches=[]
     for group in chunk([(k,t) for k,t in all_segs if k not in locked]):
         partial=[pair for pair in group if pair[0] in want]
-        if partial:batches.append(partial)
+        if partial:
+            if args.repair:batches.extend([[pair] for pair in partial])
+            else:batches.append(partial)
     usage_log = []                        # 观测型: 主批调用的原样 usage, 不设阈值/不排名
     if args.resume:
         old = out_meta(out_path)
@@ -505,8 +546,9 @@ def run(payload, args):
              " | 已注入字形约束" if lessons_text else ""))
 
     if args.dry_run:
+        if not batches:return 0
         b = batches[0]
-        masked = [(k, protect(t, is_table(t))[0]) for k, t in b]
+        masked = [(k, protect(t, is_table(t), identifiers.get(k,()))[0]) for k, t in b]
         p = make_prompt(masked, [], pack, [],
                         route(b[0][0], b[0][1]), lessons_text)
         print(p)
@@ -519,9 +561,30 @@ def run(payload, args):
 
     def do_batch(idx_batch):
         idx, batch = idx_batch
+        if args.repair:
+            out={}
+            for k,t in batch:
+                prior=str(done.get(k,''))
+                reason='; '.join(repair[k])
+                try:
+                    body,note=fix(k,t,prior,reason)
+                except L.LlmError as exc:
+                    body,note=prior,'修复请求失败: '+str(exc)
+                import verify as V
+                pair={k:PR.restore_inline(t,mixed.get(k,[]))}
+                body=PR.format_local(t,PR.restore_inline(body,mixed.get(k,[])))
+                target={k:body}
+                plan=DT.saved_plan()
+                subplan=dict(plan,segments={str(k):plan['segments'].get(str(k),[])})
+                bad=(PR.identifier_errors({k:identifiers.get(k,[])},target)+V.v1_structure(pair,target)+V.v2_symbols(pair,target)+V.v3_numbers(pair,target)[0]+
+                     V.v4_completeness(pair,target)[0]+V.v6_untranslated(pair,target)+
+                     DT.check(subplan,target)[0]+TM.seam_checks(pair,target)[0])
+                if prior and (bad or note):body,note=prior,'未通过复查，保留修复前内容'
+                out[k]=body,note
+            return out
         masked_pairs, tables = [], {}
         for k, t in batch:
-            m, tb = protect(t, is_table(t))
+            m, tb = protect(t, is_table(t), identifiers.get(k,()))
             masked_pairs.append((k, m))
             tables[k] = tb
             logs[str(k)]["ph"] = ph_stats(m)
@@ -547,15 +610,19 @@ def run(payload, args):
             lock_note.append("批 %d %s -> 改为逐段" % (idx, problem))
             out = {}
             for k, t in batch:
-                body, ok, note = translate_seg(k, protect(t, is_table(t))[0], tables[k], pack, terms,
-                                               win, rnames[k], cfg, lessons_text=lessons_text)
+                try:
+                    body, ok, note = translate_seg(k, protect(t, is_table(t), identifiers.get(k,()))[0], tables[k], pack, terms,
+                                                   win, rnames[k], cfg, lessons_text=lessons_text, identifiers=identifiers.get(k,()))
+                except L.LlmError as exc:
+                    body,note='',f'调用失败: {exc}'
                 out[k] = (body, note)      # ok=False 时 note 就是失败原因; 交给 fix 再试一次
             return out
         out = {}
         for k, t in batch:
-            body = got.get(str(k), "")
-            if PH_RE.findall(protect(t,is_table(t))[0])!=PH_RE.findall(body):
-                out[k]=("", "公式或分页标记的数量、顺序不符")
+            body = PR.markers(got.get(str(k), ""))
+            issue=marker_issue(dict(masked_pairs)[k],body,tables[k],identifiers.get(k,()))
+            if issue:
+                out[k]=("",issue)
                 continue
             body, missing = restore(body, tables[k])
             note = ""
@@ -570,11 +637,11 @@ def run(payload, args):
 
     def fix(k, t, body, note):
         """段内修复: 把失败原因写回 prompt 再译一次。只修一次, 剩下的交人工。"""
-        masked, tb = protect(t, is_table(t))
+        masked, tb = protect(t, is_table(t), identifiers.get(k,()))
         prev = []
         terms = []
         body2, ok, why = translate_seg(k, masked, tb, pack, terms, prev, route(k, t), cfg,
-                                       attempt_note=note, lessons_text=lessons_text)
+                                       attempt_note=note, lessons_text=lessons_text, identifiers=identifiers.get(k,()))
         if not ok or not body2:
             return body, (note + "(修复失败: %s)" % why).strip()
         if why:                                   # 占位符仍缺: 保留上一版(至少完整), 交人工
@@ -583,23 +650,29 @@ def run(payload, args):
 
     work = list(enumerate(batches))
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
-        futs = [ex.submit(do_batch, item) for item in work] if args.workers > 1 and not args.repair else None
+        futs = [ex.submit(do_batch, item) for item in work] if args.workers > 1 else None
         for i, (idx, batch) in enumerate(work):
-            out = {} if args.repair else futs[i].result() if futs else do_batch((idx, batch))
+            out = futs[i].result() if futs else do_batch((idx, batch))
             for k, t in batch:
                 body, note = out.get(k, ("", "无输出"))
                 if k in repair:                   # 校验判废的段: 原因写回 prompt 直接重译
                     logs[str(k)]["repairs"] = 1
-                    body, note = fix(k, t, str(done.get(k, "")), "; ".join(repair[k]))
-                elif note and REPAIR_LIMIT:
+                    # Repaired and checked by the worker before ordered merge.
+                elif note and REPAIR_LIMIT and not note.startswith('调用失败'):
                     logs[str(k)]["repairs"] = 1
-                    body, note = fix(k, t, body, note)
+                    try:body, note = fix(k, t, body, note)
+                    except L.LlmError:note='段内修复请求失败，保留已有结果'
                 if not body and k in repair:body=done.get(k,"")
                 results[k] = body
                 logs[str(k)]["note"] = note
             print("  批 %d/%d 完成 (%d 段)" % (i + 1, len(work), len(batch)))
 
     # Never fabricate a missing page boundary. Failed segments remain empty for review.
+    for k,leader in dupes.items():
+        results[k]=results.get(leader,'')
+        logs[str(k)]=dict(logs[str(leader)],reused_from=leader)
+    results,changes=PR.local_pass(original,results,codes,mixed,locked-set(codes))
+    TM.write(Path(out_path).with_suffix('.local.json'),dict(protected=sorted(codes),changes=changes,duplicates=dupes))
     marks_fixed=[]
     write_out(out_path, all_segs, results, payload, pack)
     bad = [k for k in results if logs.get(str(k), {}).get("note")]

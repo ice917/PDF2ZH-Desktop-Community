@@ -88,9 +88,14 @@ def publish(base):
     step('第 %d 版已保存'%n)
 def step(s): print('>> '+s,flush=True)
 def tool(n,*args,permit=()):
-    p=subprocess.run([sys.executable,'-B','-u','tools/'+n+'.py',*map(str,args)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
-        encoding='utf8',errors='replace',creationflags=subprocess.CREATE_NO_WINDOW)
-    text=p.stdout
+    lines=[]
+    with subprocess.Popen([sys.executable,'-B','-u','tools/'+n+'.py',*map(str,args)],stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT,encoding='utf8',errors='replace',creationflags=subprocess.CREATE_NO_WINDOW) as p:
+        for line in p.stdout:
+            if n=='runner' and line.startswith('P2Z_STAGE '):
+                step(line[10:].strip())
+            else:lines.append(line)
+    text=''.join(lines)
     key=os.environ.get('OPENAILIKED_API_KEY')
     if key and len(key)>3:text=text.replace(key,'***')
     print(text[-2800:],flush=True)
@@ -117,10 +122,19 @@ def layout(render=False):
     step('正在加载本地版面模型')
     ref=[json.loads(s) for s in read('layout.jsonl').splitlines()] if render else []
     zh=data('out/paper.imported.json') if render else {}
+    code_parts=set()
+    if render and Path('out/structure.json').exists():
+        codes=rules.current(Path.cwd(),blocks(read(payload)))
+        draft=blocks(read('draft.txt'))
+        for item in data(manifest)['items']:
+            key=int(item['key'][1:])
+            if key in codes and rules.compact(draft[key])==rules.compact(codes[key]):
+                code_parts.update((part['page'],part['seg']) for part in item['parts'])
     seen=set()
     pos=0
     def replay(page,segs):
         nonlocal pos
+        converter.desktop_code=set()
         if not render:return segs
         if pos>=len(ref) or ref[pos]['pageid']!=page or [s['raw'] for s in ref[pos]['segs']]!=segs:
             raise ValueError('页面或段落顺序变化，已停止排版。请重新提取原文。')
@@ -130,7 +144,11 @@ def layout(render=False):
         for i,s in enumerate(segs):
             index=f'{k}#{i}'
             if index in zh:seen.add(index)
-            lines.append(zh.get(index,s))
+            if (k,i) in code_parts:
+                converter.desktop_code.add(i)
+                lines.append(s)
+            else:
+                lines.append(re.sub(r'[\r\n\t]+',' ',zh.get(index,s)))
         return lines
     converter.desktop_replay=replay
     # A layout change is opt-in per extraction, so older jobs remain reproducible.
@@ -174,20 +192,29 @@ def check():
         raise ValueError('未检测到中文译文，请先翻译再出稿。')
     save('draft.txt',pack(dst))
     export_md(Path.cwd())
+    Path('quality/glyphs.json').unlink(missing_ok=True)
+    Path('checked.sha').unlink(missing_ok=True)
     v=tool('verify',payload,'--dst','draft.txt','--out','quality',permit=(1,))
     log=Path('server/translated/review/api_paper/translate_log.json')
     if not log.exists() or not Path('out/cache-stats.json').exists():
         log=Path('empty.json')
         save(log,{})
     tool('review_digest','--payload',payload,'--dst','draft.txt','--verify-dir','quality','--translate-log',log,'--out','digest','--seed','42')
-    if v:raise ValueError('发现译文错误，请修正审核清单中的问题。\n'+read('quality/report.md')[:600])
+    if v:
+        failures=data('quality/repair.json')
+        raise ValueError(f'译文检查还有 {len(failures)} 段待处理。请在左侧查看问题，或打开检查报告。' if failures else '译文结构检查未通过，请查看检查报告。')
     step('核对公式和特殊字形的位置')
-    tool('seg_import','--manifest',manifest,'--text','draft.txt','--sidecar','layout.jsonl')
+    rc=tool('seg_import','--manifest',manifest,'--text','draft.txt','--sidecar','layout.jsonl',permit=(1,))
+    if rc:
+        issues=tm.read(Path('quality/glyphs.json'),{})
+        if issues:raise ValueError(f'译文检查通过，{len(issues)} 段原页字形未能定位。已在左侧标出，详见检查报告。')
+        raise ValueError('PDF 回填检查未通过，请查看任务目录中的 inbox/paper.rework.md。')
     save('checked.sha',hashlib.sha256(Path('draft.txt').read_bytes()).hexdigest())
 
 sys.path.append(str(ROOT/'core/tools'))
 import domain_terms as dt
 import translation_memory as tm
+import paper_rules as rules
 def library():
     custom=ROOT/'data/术语库.csv'
     return dt.parse(read(custom if custom.exists() else ROOT/'core/server/glossary/domains.csv'))
@@ -231,7 +258,7 @@ def work(mode,base):
         shutil.copytree(ROOT/'core/tools','tools')
         shutil.copytree(ROOT/'core/server/glossary','server/glossary')
     # Refresh built-in pipeline code for earlier jobs; preserve per-job data.
-    for name in ['geom_check','seg_import','seg_export','desktop_routes','translation_memory','domain_terms','translate_batch','verify','review_digest','build_context_pack','runner','llm_api']:
+    for name in ['paper_rules','geom_check','seg_import','seg_export','desktop_routes','translation_memory','domain_terms','translate_batch','verify','review_digest','build_context_pack','runner','llm_api']:
         source=ROOT/'core/tools'/(name+'.py')
         target=Path('tools')/source.name
         if not target.exists() or target.read_bytes()!=source.read_bytes():shutil.copyfile(source,target)
@@ -256,6 +283,22 @@ def work(mode,base):
         return
     setup_terms(base)
     if hashlib.sha256(pdf.read_bytes()).hexdigest()!=read('source.sha'):raise ValueError('原文已变化，请新建任务')
+    source=blocks(read(payload))
+    codes=rules.build(base,source,data(manifest))
+    if codes:step(f'本机保护 {len(codes)} 段代码 · 按原页保留')
+    if mode=='localfix':
+        if md_state(base)=='external':raise ValueError('请先载入外部修改的 Markdown。')
+        previous=read('draft.txt')
+        draft,changes=rules.local_pass(source,blocks(previous),codes,rules.mixed_map(base,source),data('terminology.json')['locked'])
+        if changes:
+            if previous!=read('draft.txt') or md_state(base)=='external':raise ValueError('译稿已变化，请重新检查。')
+            backup='草稿备份-'+str(time.time_ns())+'.txt'
+            shutil.copyfile('draft.txt',backup)
+            save('out/local-repairs.json',dict(backup=backup,changes=changes))
+            save('draft.txt',pack(draft))
+            export_md(base)
+        step('本地修复 %d 段，正在复核'%len(changes))
+        mode='check'
     if mode=='mdrender':
         doc=read('译稿.md')
         proposed=md_blocks(doc,base)
@@ -291,7 +334,8 @@ def work(mode,base):
         step('核对本地译文缓存并翻译，完成后自动检查')
         dest=Path('out/paper.api.txt')
         if dest.exists():dest.rename('out/old-'+str(time.time_ns())+'.txt')
-        ret=tool('runner',payload,'--pdf',pdf,permit=(1,2))
+        workers=max(1,min(4,int(os.environ.get('P2Z_WORKERS','3'))))
+        ret=tool('runner',payload,'--pdf',pdf,'--workers',workers,permit=(1,2))
         stats=tm.summary()
         print(tm.describe(stats),flush=True)
         if not dest.exists() or not blocks(read(dest)):raise RuntimeError('翻译未完成，请检查服务设置和任务日志。')
@@ -299,7 +343,8 @@ def work(mode,base):
         for item in data(manifest)['items']:
             k=int(item['key'][1:])
             if item.get('dnt'):draft[k]=src[k]
-        if not any(draft.get(int(it['key'][1:]),'').strip() for it in data(manifest)['items'] if not it.get('dnt')):
+        excluded=set(codes)|set(data('terminology.json')['locked'])
+        if not any(draft.get(k,'').strip() for k in src if k not in excluded):
             raise RuntimeError('未取得有效正文译文，已保留已有草稿。请检查接口地址、模型和密钥。')
         save('draft.txt',pack(draft))
         export_md(base)

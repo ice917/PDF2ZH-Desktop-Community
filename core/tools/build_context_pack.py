@@ -77,7 +77,10 @@ def load_segments(payload_path):
     with io.open(payload_path, encoding="utf-8") as f:
         raw = f.read()
     blocks = SI.parse_blocks(raw)          # {int 段号: 正文}
-    return [(str(k), t.strip()) for k, t in sorted(blocks.items()) if t.strip()]
+    import translation_memory as TM
+    import paper_rules as PR
+    codes=PR.current(TM.base(),blocks)
+    return [(str(k), t.strip()) for k, t in sorted(blocks.items()) if t.strip() and k not in codes]
 
 
 def _is_bib(text):

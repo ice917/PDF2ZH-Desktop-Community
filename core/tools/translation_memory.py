@@ -1,5 +1,6 @@
 """Local validated translations, bounded source context and provider telemetry."""
-import hashlib,json,os,re,time
+import hashlib,json,os,re,time,threading
+_USAGE_LOCK=threading.Lock()
 from pathlib import Path
 
 def digest(value):
@@ -24,7 +25,7 @@ def profile_id(cfg,payload):
     src=SI.parse_blocks(Path(payload).read_text('utf-8-sig'))
     task=read(base()/'terminology.json')
     return digest([cfg['base'],cfg['model'],cfg['provider'],task['domain'],task['locked'],
-                   (base()/'source.sha').read_text('utf8'),src,module_id('build_context_pack','pre_extract_check')])
+                   (base()/'source.sha').read_text('utf8'),src,module_id('build_context_pack','pre_extract_check','paper_rules')])
 def bounded_profile(pack):
     if not pack:return {}
     # The profile provides style, never an alternate source of claims or numeric results.
@@ -72,11 +73,12 @@ class Memory:
         self.hits=set()
         # A different paper/model/endpoint never inherits a translation. Only the
         # actual per-segment terminology affects the key when editing the glossary.
-        stamp=digest([module_id('translation_memory','translate_batch','domain_terms','llm_api','verify'),
+        stamp=digest([module_id('paper_rules','translation_memory','translate_batch','domain_terms','llm_api','verify'),
                       (base()/'source.sha').read_text('utf8'),cfg['model'],cfg['base'],cfg['provider'],
                       'en-zh',plan['domain'],lessons,bounded_profile(pack)])
         import domain_terms as DT
-        src=dict(segs);locked=set(plan['locked'])
+        import paper_rules as PR
+        src=dict(segs);locked=set(plan['locked'])|set(PR.current(base(),src))
         for k,text in segs:
             if k not in locked:
                 self.keys[k]=digest([stamp,k,text,neighbors([(k,text)],src,locked),DT.api_hints([(k,text)],pack,plan)])
@@ -111,7 +113,7 @@ def usage_row(usage,ok):
 def record(usage=None,ok=False):
     f=os.environ.get('P2Z_USAGE')
     if f:
-        with open(f,'a',encoding='utf8') as out:
+        with _USAGE_LOCK,open(f,'a',encoding='utf8') as out:
             out.write(json.dumps(usage_row(usage,ok))+'\n')
 def summary():
     index=read(base()/'out/tm-run.json',{})
