@@ -1,7 +1,7 @@
 import sys, os, json, time, traceback, re, shutil, uuid, subprocess, hashlib
 from pathlib import Path
 from urllib.parse import urlsplit
-from engine import export_md,md_state,md_blocks,tm,dt,library,setup_terms,ROOT,bind,read,save,data,blocks,pack
+from engine import published_draft,export_md,md_state,md_blocks,tm,dt,library,setup_terms,ROOT,bind,read,save,data,blocks,pack
 STORE=ROOT/'data'
 bind(STORE)
 JOBS=ROOT/'任务'
@@ -537,6 +537,8 @@ class Window(QMainWindow):
         self.progress();self.proc.deleteLater();self.proc=None;self.side.setEnabled(True)
         ok=not self.stopped and code==0
         s={'localfix':'待审核','mdrender':'已出稿','free':'待审核','extract':'待翻译','api':'待审核','check':'待审核','render':'已出稿'}[self.mode] if ok else '已停止' if self.stopped else '需处理'
+        if ok and self.mode in ('check','localfix') and published_draft(self.job):
+            s='已出稿'
         self.state(s);self.hist.refresh(self.job,force=True)
         if (self.job/'source.sha').exists():self.load(self.job)
         else:self.home()

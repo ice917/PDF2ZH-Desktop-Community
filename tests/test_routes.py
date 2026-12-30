@@ -99,4 +99,30 @@ class Flow(unittest.TestCase):
         self.assertTrue({'V3','V5'} <= {item[1] for item in failures})
         self.assertFalse(R.validate(src,{2:'仿生机器鱼游动。'},plan))
 
+    def test_review_follows_draft_and_keeps_real_failure(self):
+        log={'segments':{str(k):{'repairs':1,'note':'未译'} for k in (1,2,3)},
+             'unresolved':[1,2,3]}
+        initial={1:'',2:'for j=1:n',3:''}
+        draft=dict(initial)
+        draft[1]='已完成翻译'
+        current=E.current_review_log(log,initial,draft,{2:initial[2]})
+        self.assertEqual(current['unresolved'],[3])
+        self.assertEqual(list(current['segments']),['3'])
+        self.assertEqual(log['unresolved'],[1,2,3])
+        self.assertTrue(R.V.v4_completeness({3:'Translate this.'},{3:''})[0])
+
+    def test_successful_retry_is_not_a_current_warning(self):
+        self.assertFalse(E.current_review_log({'segments':{'1':{'repairs':1}}},
+                         {1:'完成'},{1:'完成'},{})['segments'])
+
+    def test_recheck_keeps_published_state_only_for_matching_draft(self):
+        E.save(self.job/'draft.txt',E.pack({1:'正文'}))
+        E.export_md(self.job)
+        (self.job/'edition').mkdir()
+        sha=E.data(self.job/'md-sync.json')['draft']
+        E.save(self.job/'final.json',{'folder':'edition','sha':sha})
+        self.assertTrue(E.published_draft(self.job))
+        E.save(self.job/'draft.txt',E.pack({1:'修改后的正文'}))
+        self.assertFalse(E.published_draft(self.job))
+
 if __name__=='__main__':unittest.main()

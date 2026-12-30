@@ -180,6 +180,30 @@ def layout(render=False):
         if not blocks(read(payload)):raise ValueError('没有可翻译的英文段落')
         save('source.sha',hashlib.sha256(pdf.read_bytes()).hexdigest())
 
+def current_review_log(log, original, draft, codes):
+    """Keep provider diagnostics only for the exact output they describe."""
+    def applies(key):
+        if not str(key).isdigit():
+            return False
+        k=int(key)
+        return (k in original and draft.get(k)==original[k]
+                and not (k in codes and draft.get(k)==codes[k]))
+    pending=[k for k in log.get('unresolved',[]) if applies(k)]
+    # A successful retry is history. The verifier reports current violations
+    # independently, including blank translations and modified code blocks.
+    segments={k:meta for k,meta in log.get('segments',{}).items()
+              if applies(k) and meta.get('note')}
+    return {'segments':segments,'unresolved':pending}
+
+
+def published_draft(job):
+    record=tm.read(job/'final.json',{})
+    path=job/'draft.txt'
+    return bool(record.get('sha') and path.is_file() and md_state(job)=='synced'
+                and hashlib.sha256(path.read_bytes()).hexdigest()==record['sha']
+                and record.get('folder') and (job/record['folder']).is_dir())
+
+
 def check():
     step('核对段落、数字、符号、术语和完整性')
     src=blocks(read(payload))
@@ -195,10 +219,13 @@ def check():
     Path('quality/glyphs.json').unlink(missing_ok=True)
     Path('checked.sha').unlink(missing_ok=True)
     v=tool('verify',payload,'--dst','draft.txt','--out','quality',permit=(1,))
-    log=Path('server/translated/review/api_paper/translate_log.json')
-    if not log.exists() or not Path('out/cache-stats.json').exists():
-        log=Path('empty.json')
-        save(log,{})
+    history=Path('server/translated/review/api_paper/translate_log.json')
+    snapshot=Path('out/paper.api.txt')
+    log=Path('quality/current-translation.json')
+    current={}
+    if history.is_file() and snapshot.is_file() and Path('out/cache-stats.json').exists():
+        current=current_review_log(data(history),blocks(read(snapshot)),dst,rules.current(Path.cwd(),src))
+    save(log,current)
     tool('review_digest','--payload',payload,'--dst','draft.txt','--verify-dir','quality','--translate-log',log,'--out','digest','--seed','42')
     if v:
         failures=data('quality/repair.json')
