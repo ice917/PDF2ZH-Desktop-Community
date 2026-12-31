@@ -389,7 +389,9 @@ def work(mode,base):
         if data('meta.json').get('parser')!='MinerU':
             a=tool('post_check',mono,'--original',pdf,'--manifest',manifest,permit=(1,3))
             b=tool('geom_check',mono,'--original',pdf,permit=(1,))
-            if a or b:raise RuntimeError('版式或译后检查未通过，已保留待查样稿。请查看检查报告。')
+            if a or b:
+                failed = '译后检查与版式检查' if a and b else '译后检查' if a else '版式检查'
+                raise RuntimeError(f'PDF 已渲染，{failed}未通过。待查样稿已保存在任务的 out 目录，请查看检查报告。')
         if md_state(base)!='synced' or tm.read(base/'md-sync.json',{}).get('draft')!=read('checked.sha'):raise ValueError('排版期间 Markdown 发生变化，请核对后重新生成。')
         publish(base)
 if __name__=='__main__':

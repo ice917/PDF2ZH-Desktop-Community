@@ -113,9 +113,9 @@ class PDFPageInterpreterEx(PDFPageInterpreter):
         # 重载过滤非公式线条
         """Stroke path"""
 
-        def is_black(color: Color) -> bool:
+        def is_black(color: Optional[Color]) -> bool:
             if isinstance(color, Tuple):
-                return sum(color) == 0
+                return color == (0, 0, 0, 1) if len(color) == 4 else all(v == 0 for v in color)
             else:
                 return color == 0
 
@@ -125,7 +125,10 @@ class PDFPageInterpreterEx(PDFPageInterpreter):
             and self.curpath[1][0] == "l"
             and apply_matrix_pt(self.ctm, self.curpath[0][-2:])[1]
             == apply_matrix_pt(self.ctm, self.curpath[1][-2:])[1]
-            and is_black(self.graphicstate.scolor)
+            and (is_black(self.graphicstate.scolor)
+                 or (self.graphicstate.scolor is None and
+                     3 < abs(apply_matrix_pt(self.ctm, self.curpath[0][-2:])[0]
+                             - apply_matrix_pt(self.ctm, self.curpath[1][-2:])[0]) < 80))
         ):  # 独立直线，水平，黑色
             # print(apply_matrix_pt(self.ctm,self.curpath[0][-2:]),apply_matrix_pt(self.ctm,self.curpath[1][-2:]),self.graphicstate.scolor)
             self.device.paint_path(self.graphicstate, True, False, False, self.curpath)

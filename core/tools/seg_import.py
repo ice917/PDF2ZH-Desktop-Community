@@ -747,7 +747,9 @@ def render_input(zh, raw, vv):
         val=vv.get(vn,'')
         left=original[:m.start()]
         right=original[m.end():]
-        key=val.strip(' ,')
+        key=val.strip(' ,(')
+        if key in ('i.e', 'e.g'):
+            key+='.'
         # Do not let the 'e' of i.e. consume e.g. the e of epsf.
         if key=='.g.' and re.search(r'\be$',left): key='e.g.'
         if key=='.e.' and re.search(r'\bi$',left):key='i.e.'
@@ -1105,6 +1107,7 @@ def main():
     ap.add_argument("--clip", action="store_true", help="从剪贴板取译文")
     ap.add_argument("--text", default="", help="从文件取译文")
     ap.add_argument("--sidecar", default=SIDECAR, help="侧车路径; 与导出时一致")
+    ap.add_argument("--check-only", action="store_true", help="只检查给出的段，不写入回填文件或台账")
     args = ap.parse_args()
 
     # 引擎接线门禁: 回锚口径(1.x 的 var[]/sstk 吸收)在新引擎里没有对应物, 单跑本工具
@@ -1132,6 +1135,7 @@ def main():
 
     # 两条路线(由引擎画像决定): next 的载荷本来就是原生形态 -> 只做守恒校验, 无回锚。
     if _PROF.seg_source == "tracking_json":
+        if args.check_only:return 2
         return import_next(args, man, blocks)
 
     want = {it["key"]: it for it in man["items"]}
@@ -1142,7 +1146,7 @@ def main():
     want_ids = {int(str(k).lstrip("S")) for k in want}
     miss = sorted(want_ids - set(got))
     extra = sorted(set(got) - want_ids)
-    if miss:
+    if miss and not args.check_only:
         ok = False
         report.append("FAIL 缺段: %s" % miss)
     if extra:
@@ -1155,6 +1159,8 @@ def main():
     imported, led, all_fails, all_drops = {}, [], [], []
     for key_s, it in sorted(want.items()):
         key = int(str(key_s).lstrip("S"))
+        if args.check_only and key not in got:
+            continue
         # [v28.80] 与回锚同源: 先剥不可见字符再拆 ⋮ —— 否则 parts_zh(要喂给
         # sibling_hits 做 pattern.search)是原串, 而 pattern 来自剥过的字形值,
         # 又是一次"两侧不同源"。剥离属归一化, 不参与 PASS/FAIL 判定。
@@ -1229,6 +1235,12 @@ def main():
     # [v28.82] 埋点落盘 + 当场报一句(用户跑真实翻译时就能看见, 不必回头翻文件)。
     # 这一步**在判据之外**: 台账写不进去也不改退出码、不改 ok。总账**每次都记**(哪怕一个
     # 异常都没有)—— 否则"埋点没触发"和"这次真的干净"分不出来。
+    if args.check_only:
+        for message in report:
+            if message.startswith("FAIL"):
+                print(message)
+        return 0 if ok else 1
+
     if os.environ.get('P2Z_PROJ'):
         import translation_memory as TM
         issues={}

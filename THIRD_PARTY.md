@@ -1,6 +1,6 @@
 # 来源与使用条件
 
-社区版 0.6.8（2026-12-30）基于以下项目修改，独立维护。修改包括 Windows 桌面界面、按领域管理术语、分段交付、离线回填、公式和旋转文字处理。项目代码按 GNU AGPL v3 发布，详见 [LICENSE](LICENSE)。
+社区版 0.6.9（2026-12-30）基于以下项目修改，独立维护。修改包括 Windows 桌面界面、按领域管理术语、分段交付、离线回填、公式和旋转文字处理。项目代码按 GNU AGPL v3 发布，详见 [LICENSE](LICENSE)。
 
 ## 仓库包含的资源
 
@@ -17,4 +17,4 @@
 - [MinerU](https://github.com/opendatalab/MinerU) 及其模型在完整 EXE 中随附。源码运行时可单独安装。源码运行时还需安装 Python、Qt 和 [Python 依赖](requirements.txt)。分发运行环境时请另外核对各组件的许可与声明要求。
 ## 完整安装包
 
-Windows 完整版含独立 Python 环境、动态链接的 PySide6 / Qt 6.9.2、MinerU 4.5.7 和本地 CPU 模型。参见 packaging/licenses、MinerU/MinerU-LICENSE.md 及各组件随附声明。可替换 ui 目录中的兼容动态库。Qt 源码见 https://download.qt.io/archive/qt/6.9/6.9.2/submodules/ ，PySide 源码见 https://code.qt.io/cgit/pyside/pyside-setup.git/?h=v6.9.2 。项目源代码和安装脚本见 https://github.com/ice917/PDF2ZH-Desktop-Community/tree/v0.6.8 。
+Windows 完整版含独立 Python 环境、动态链接的 PySide6 / Qt 6.9.2、MinerU 4.5.7 和本地 CPU 模型。参见 packaging/licenses、MinerU/MinerU-LICENSE.md 及各组件随附声明。可替换 ui 目录中的兼容动态库。Qt 源码见 https://download.qt.io/archive/qt/6.9/6.9.2/submodules/ ，PySide 源码见 https://code.qt.io/cgit/pyside/pyside-setup.git/?h=v6.9.2 。项目源代码和安装脚本见 https://github.com/ice917/PDF2ZH-Desktop-Community/tree/v0.6.9 。

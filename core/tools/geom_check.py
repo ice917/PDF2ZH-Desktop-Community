@@ -257,7 +257,7 @@ def check_page(orig_page, out_page, pno):
              "orig_median": round(o_med, 2), "orig_small": 0, "out_small": 0,
              "orig_tiny": 0, "out_tiny": 0,
              "orig_rot": 0, "out_rot": 0,
-             "orig_frac": 0, "out_frac": 0}
+             "orig_frac": 0, "out_frac": 0, "warnings": []}
 
     from collections import Counter
     def missing(chars):
@@ -299,8 +299,8 @@ def check_page(orig_page, out_page, pno):
         stats["orig_small"], stats["out_small"] = o_small, n_small
         tol = max(3, int(math.ceil(0.05 * o_small)))
         if abs(n_small - o_small) > tol and not small_prose_change(oc,nc,o_med) and not translated_ordinals(oc,nc,o_med):
-            findings.append(
-                "小字号字形数量漂移: <0.85×原文中位(%.2fpt) 原文%d个 -> 译文%d个"
+            stats["warnings"].append(
+                "小字号字形数量漂移，请抽查图注和上下标: <0.85×原文中位(%.2fpt) 原文%d个 -> 译文%d个"
                 "(容差%d)" % (o_med, o_small, n_small, tol))
 
     # 4. 分式结构守恒
@@ -357,10 +357,14 @@ def build_report(mono_path, orig_path, findings, stats, verdict):
     lines += ["", "## 判据", "",
               "1. 旋转文字保真: 原文旋转行必须在译文同页原样出现(同文本/dir±0.02/字号±0.35pt/bbox±1.5pt)",
               "2. 字号塌缩: 译文 <0.35×原文中位字号的字符数 ≤ 原文 + 2",
-              "3. 小字号漂移: <0.85×原文中位字号字形数 |Δ| ≤ max(3, 5%)。同字号图注翻译可缩短，须验证数学字形计数相同且同位置存在中文",
+              "3. 小字号漂移作为复核提示。页级字符数量会受翻译长度和字体影响，缺字、公式结构、旋转文字及字号塌缩单独检查。",
               "4. 分式结构守恒: 分式横线不得压住中文，译文有效分式横线数 ≥ 原文（线上下各有字形且在其 x 跨度内，根号横线单独比对宽度和数量）",
               "", "## 问题清单（%d 条）" % len(findings), ""]
     lines += ["- " + x for x in findings] if findings else ["（无）"]
+    warnings = [f"p{page['page']}: {msg}" for page in stats for msg in page.get('warnings', [])]
+    if warnings:
+        lines += ["", f"## 人工复核提示（{len(warnings)} 条）", ""]
+        lines += ["- " + msg for msg in warnings]
     return "\n".join(lines) + "\n"
 
 

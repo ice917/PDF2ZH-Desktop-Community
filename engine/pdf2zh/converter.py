@@ -1121,6 +1121,8 @@ class TranslateConverter(PDFConverterEx):
                 idx = int(m.group(1))
                 if idx >= len(var):
                     return m.group(0)
+                if varl[idx]:
+                    return m.group(0)
                 chars = var[idx]
                 content = "".join(_norm(c) for c in chars).strip()
                 if not content or re.fullmatch(
@@ -1305,6 +1307,27 @@ class TranslateConverter(PDFConverterEx):
             return (abs(y-y2)<.1 and l-.5<=x1<r and l-.5<=x2<r
                     and y3<y<y1 and y1-y3<16)
 
+        # A rule drawn between text operators can arrive as a global line.
+        # Attach it only when both baselines belong to one inline glyph group.
+        if desktop_replay is not None:
+            for rule in list(lstk):
+                (x0, y0), (x1, y1) = rule.pts[:2]
+                left, right = sorted((x0, x1))
+                if abs(y1-y0) >= .1 or not 3 < right-left < 80 or rule.linewidth > 2:
+                    continue
+                matches = []
+                for vid, group in enumerate(var):
+                    if varcls[vid] <= self.GRAPHIC_CLS or not group:
+                        continue
+                    baselines = [ch.matrix[5] for ch in group
+                                 if left-.5 < (ch.x0+ch.x1)/2 < right+.5
+                                 and ch.get_text().strip().isalnum()]
+                    if (any(.5 < y0-y < 10 for y in baselines)
+                            and any(.5 < y-y0 < 10 for y in baselines)):
+                        matches.append(vid)
+                if len(matches) == 1:
+                    varl[matches[0]].append(rule)
+                    lstk.remove(rule)
         joined_bars = {}
         def combine(a, chars, rules):
             parts=var[a]+chars
