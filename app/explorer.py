@@ -1,10 +1,11 @@
 """A logical task tree. Physical job paths stay stable for glossary and layout reports."""
 from pathlib import Path
 from functools import lru_cache
-import json, time
+from task_catalog import Catalog, category_name
+from task_browser import TaskBrowser
 from PySide6.QtCore import Qt,QSize,QTimer,QByteArray,Signal,QUrl
 from PySide6.QtGui import QIcon,QPixmap,QPainter,QColor,QDesktopServices
-from PySide6.QtWidgets import QTreeWidget,QTreeWidgetItem,QMenu,QAbstractItemView
+from PySide6.QtWidgets import QTreeWidget,QTreeWidgetItem,QMenu,QAbstractItemView,QToolButton,QInputDialog,QMessageBox
 from PySide6.QtSvg import QSvgRenderer
 from engine import data,save,library,dt,blocks
 
@@ -50,6 +51,20 @@ class Explorer(QTreeWidget):
     newIn=Signal(str)
     def __init__(self,jobs,store):
         super().__init__();self.jobs=jobs;self.prefs=store/'tree.json'
+        self.catalog=Catalog(jobs,store)
+        self.browser=TaskBrowser(self,self.catalog.root,jobs)
+        self.fields=[]
+        self.plus=QToolButton(self.viewport())
+        self.plus.setText('＋');self.plus.setFixedSize(24,24)
+        self.plus.setToolTip('新建分类');self.plus.setAccessibleName('新建分类')
+        self.plus.setStyleSheet('QToolButton{color:#c6ebdd;border:0;background:#222e39;font-size:17px;border-radius:5px} QToolButton:hover{background:#405668;color:white}')
+        self.plus.clicked.connect(lambda:self.edit_category())
+        self.folderButton=QToolButton(self.viewport())
+        self.folderButton.setFixedSize(24,24);self.folderButton.setIcon(icon('root'))
+        self.folderButton.setIconSize(QSize(15,15))
+        self.folderButton.setToolTip('打开任务目录');self.folderButton.setAccessibleName('打开任务目录')
+        self.folderButton.setStyleSheet(self.plus.styleSheet())
+        self.folderButton.clicked.connect(lambda:self.open_index())
         self.setObjectName('explorer');self.setHeaderHidden(True);self.setColumnCount(1)
         self.setIndentation(15);self.setIconSize(QSize(18,18))
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff);self.setTextElideMode(Qt.ElideMiddle)
@@ -62,6 +77,63 @@ class Explorer(QTreeWidget):
         self.busy=False;self.focused=None;self.rows={};self.stamp=None
         self.itemExpanded.connect(lambda i:self.remember(i,True));self.itemCollapsed.connect(lambda i:self.remember(i,False))
         self.itemClicked.connect(self.pick_node)
+    def paintEvent(self,event):
+        super().paintEvent(event)
+        root=self.topLevelItem(0)
+        if root:
+            rect=self.visualItemRect(root)
+            for tool,gap in ((self.plus,27),(self.folderButton,53)):
+                tool.move(self.viewport().width()-gap,rect.center().y()-12)
+                tool.setVisible(rect.bottom()>=0 and rect.height()>0)
+
+    def edit_category(self,old='',job=None):
+        value,ok=QInputDialog.getText(self,'重命名分类' if old else '新建分类','分类名称（不改变翻译领域）',text=old)
+        if not ok or (old and value.strip()==old):return
+        try:
+            name=category_name(value,self.fields)
+            self.catalog.change(old,name,job)
+        except (OSError,ValueError) as exc:
+            QMessageBox.warning(self,'分类',str(exc));return
+        self.refresh(self.focused,force=True)
+        self.reveal(name,job)
+
+    def reveal(self,name,job=None):
+        root=self.topLevelItem(0)
+        root.setExpanded(True)
+        if job and job in self.rows:
+            item=self.rows[job]
+            item.parent().parent().setExpanded(True);item.parent().setExpanded(True)
+            self.scrollToItem(item);return
+        for i in range(root.childCount()):
+            item=root.child(i)
+            if item.data(0,Qt.UserRole)[1]==name:
+                item.setExpanded(True);self.scrollToItem(item);break
+
+    def remove_category(self,name):
+        if QMessageBox.question(self,'移除分类','移除「'+name+'」？其中的论文将回到各自的翻译领域，文件与成品都会保留。',QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:return
+        self.catalog.change(name,'')
+        self.refresh(self.focused,force=True)
+
+    def classify(self,job,name):
+        self.catalog.assign(job,name)
+        self.refresh(self.focused,force=True)
+        self.reveal(name,job)
+
+    def open_index(self,job=None,field=None,state=None):
+        self.refresh(self.focused)
+        if self.catalog.error or not self.catalog.root.exists() or (job and not self.catalog.links.get(job,Path()).is_file()):
+            self.refresh(self.focused,force=True)
+        if self.catalog.error:
+            QMessageBox.warning(self,'任务目录',self.catalog.error);return
+        if job:
+            link=self.catalog.links.get(job)
+            if link:return self.browser.open(link.parent,link.name)
+            path=job
+        else:
+            path=self.catalog.folders.get(field,self.catalog.root)
+            if state:path=path/state
+        self.browser.open(path)
+
     def remember(self,i,opened):
         if self.busy:return
         key=tuple(i.data(0,Qt.UserRole))
@@ -95,13 +167,28 @@ class Explorer(QTreeWidget):
         if key[0]=='doc':
             j=self.jobs/key[1]
             m.addAction('打开原文',lambda:open_path(j/'source.pdf'))
-            if (j/'final.json').exists():m.addAction('查看成品',lambda:open_path(j/'成品'))
-            m.addAction('打开任务文件夹',lambda:open_path(j))
+            if (j/'final.json').exists():m.addAction('查看成品',lambda:self.browser.open(j/'成品'))
+            m.addAction('打开任务文件夹',lambda:self.open_index(job=j))
+            m.addAction('打开任务数据目录',lambda:self.browser.open(j))
+            move=m.addMenu('移至分类')
+            move.addAction('＋ 新建分类并移入',lambda:self.edit_category(job=j))
+            move.addAction('跟随翻译领域',lambda:self.classify(j,''))
+            move.addSeparator()
+            for field in self.fields:
+                act=move.addAction(field.replace('&','&&'))
+                act.setCheckable(True);act.setChecked(field==item.parent().parent().data(0,Qt.UserRole)[1])
+                act.triggered.connect(lambda checked=False,f=field:self.classify(j,f))
         else:
-            if len(key)>1:m.addAction('在此学科新建翻译',lambda:self.newIn.emit(key[1]))
+            field=key[1] if len(key)>1 else None
+            state=key[2] if len(key)>2 else None
+            if field:m.addAction('在此分类新建翻译',lambda:self.newIn.emit(field))
+            m.addAction('新建分类',lambda:self.edit_category())
+            if field in self.catalog.custom:
+                m.addAction('重命名分类',lambda:self.edit_category(field))
+                m.addAction('移除分类',lambda:self.remove_category(field))
             m.addAction('全部折叠',self.collapseAll)
             m.addAction('刷新',lambda:self.refresh(self.focused,force=True))
-            m.addAction('在资源管理器中打开',lambda:open_path(self.jobs))
+            m.addAction('在资源管理器中打开',lambda:self.open_index(field=field,state=state))
         m.exec(self.viewport().mapToGlobal(pos))
     def node(self,parent,key,title,mark,count=None,tip=None):
         i=QTreeWidgetItem(parent);i.setData(0,Qt.UserRole,list(key));i.setIcon(0,icon(mark))
@@ -114,7 +201,7 @@ class Explorer(QTreeWidget):
             if key in self.expanded_keys:i.setExpanded(True)
         return i
     def refresh(self,job=None,force=False):
-        fields=dt.domains(library())
+        fields=list(dict.fromkeys(self.catalog.custom+dt.domains(library())))
         paths=[]
         for f in self.jobs.glob('*/meta.json'):
             try:
@@ -122,23 +209,26 @@ class Explorer(QTreeWidget):
                 paths.append((f.stat().st_mtime_ns,f))
             except OSError:pass
         paths.sort(reverse=True)
-        signature=(fields,paths)
+        signature=(fields,paths,dict(self.catalog.assigned))
         previous=self.focused;self.focused=job
         if force or signature!=self.stamp:
             groups={field:{'未译':[],'已译':[]} for field in fields}
             for _,f in paths:
                 try:
-                    meta=data(f);field=meta.get('domain') or dt.ALL
+                    meta=data(f);field=self.catalog.assigned.get(f.parent.name) or meta.get('domain') or dt.ALL
                     state,mark=bucket(f.parent,meta)
                     groups.setdefault(field,{'未译':[],'已译':[]})[state].append((f.parent,meta,mark))
                 except (OSError,ValueError,KeyError,TypeError,AttributeError):continue
+            self.fields=list(groups)
+            self.catalog.sync(groups)
             preview=getattr(self.window(),'preview',None)
             if preview:preview.reset()
             self.busy=True;scroll=self.verticalScrollBar().value()
             self.setUpdatesEnabled(False);self.clear();self.rows={}
-            root=self.node(self,('root',),'任务目录','root',tip='单击展开或收起学科，右键打开磁盘目录')
+            root=self.node(self,('root',),'任务目录','root',tip='单击展开或收起分类，右键打开磁盘目录')
             for field,states in groups.items():
-                sub=self.node(root,('field',field),field,field,sum(map(len,states.values())),field+' · 拖入 PDF 或右键新建翻译')
+                mark='root' if field in self.catalog.custom else field
+                sub=self.node(root,('field',field),field,mark,sum(map(len,states.values())),field+' · 拖入 PDF 或右键新建翻译')
                 for state,docs in states.items():
                     folder=self.node(sub,('state',field,state),state,state,len(docs),state+' · '+str(len(docs))+' 篇')
                     if not docs:folder.setChildIndicatorPolicy(QTreeWidgetItem.DontShowIndicatorWhenChildless)

@@ -9,7 +9,7 @@ import unicodedata
 import pymupdf as fitz
 
 LOCAL = Path(__file__).resolve().parents[1] / 'MinerU'
-HOME = LOCAL if (LOCAL / 'env457/Scripts/python.exe').is_file() else Path('D:/MinerU')
+HOME = LOCAL if (LOCAL/'py/python.exe').is_file() or (LOCAL/'env457/Scripts/python.exe').is_file() else Path('D:/MinerU')
 WORKER = Path(__file__).resolve().with_name('mineru_worker.py')
 MIDDLE = Path('mineru/middle_json.json')
 TYPES = {'text', 'doc_title', 'paragraph_title', 'page_footnote'}
@@ -27,7 +27,8 @@ def has_scan(doc):
 
 
 def run(action):
-    python = HOME / 'env457/Scripts/python.exe'
+    python = HOME / 'py/python.exe'
+    if not python.exists():python = HOME / 'env457/Scripts/python.exe'
     if not python.exists():
         raise RuntimeError(f'本机缺少 {HOME / "env457"}，请安装 MinerU 4.5.7 或为文字版重新选择 PDF2ZH。')
     # Only forward Windows runtime paths and job-specific directories.

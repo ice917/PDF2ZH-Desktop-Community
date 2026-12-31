@@ -36,6 +36,7 @@ def confirm(s):
     q.setDefaultButton(n);q.exec();return q.clickedButton()==y
 def browse(path):
     if not path.exists():return inform('文件已移走或尚未生成。')
+    if path.is_dir() and path.is_relative_to(JOBS):return window.hist.browser.open(path)
     QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 def dialog(title,pattern):
     return QFileDialog.getOpenFileName(window,title,'D:/',pattern,options=QFileDialog.DontUseNativeDialog)[0]
@@ -108,7 +109,7 @@ class Window(QMainWindow):
         from paper_preview import Preview
         self.preview=Preview(self.hist)
         v.addWidget(button('领域术语表',self.glossary,'nav'))
-        v.addWidget(label('独立桌面版    /    0.6.7','sideLabel'))
+        v.addWidget(label('独立桌面版    /    0.6.8','sideLabel'))
         self.pages=QStackedWidget();h.addWidget(self.pages,1)
         self.terms={'segments':{}};self.make_home();self.make_work();self.make_busy();self.sync_provider();self.refresh();self.home()
     def make_home(self):
@@ -192,6 +193,10 @@ class Window(QMainWindow):
         if self.proc or not j.is_dir():return
         if self.job!=j:self.load(j)
     def choose_in(self,domain):
+        if domain in self.hist.catalog.custom:
+            f=dialog('选择英文论文','PDF (*.pdf)')
+            if f:self.create(Path(f),domain)
+            return
         if self.default_domain.findText(domain)<0:self.default_domain.addItem(domain)
         self.default_domain.setCurrentText(domain);self.choose()
     def state(self,s):
@@ -289,7 +294,8 @@ class Window(QMainWindow):
         path,kind=readable(self.job)
         m.addAction('生成手机阅读版 · '+kind,lambda:self.preview.export(self.job,path))
         m.addAction('打开原文 PDF',lambda:browse(self.job/'source.pdf'))
-        m.addAction('打开任务文件夹',lambda:browse(self.job))
+        m.addAction('打开任务文件夹',lambda:self.hist.open_index(job=self.job))
+        m.addAction('打开任务数据目录',lambda:browse(self.job))
         m.addAction('历次成品',lambda:browse(self.job/'成品'))
         m.addSeparator();m.addAction('重新翻译 · '+self.providers.name(),self.begin)
         m.addAction('复制原文包',self.payload);m.addAction('导入译稿',self.import_doc)
@@ -338,6 +344,9 @@ class Window(QMainWindow):
         title=f.stem[:68].strip(' .') or 'paper'
         j=JOBS/(time.strftime('%Y%m%d-%H%M%S-')+uuid.uuid4().hex[:5]+'-'+title[:30])
         j.mkdir();shutil.copyfile(f,j/'source.pdf')
+        if field in self.hist.catalog.custom:
+            self.hist.catalog.assign(j,field)
+            field=None
         save(j/'meta.json',dict(title=title,state='待提取',time=stamp(),parser_choice=self.parser.currentText(),domain=field or self.default_domain.currentText()))
         self.cur=None;self.job=j;self.start('extract')
     def showtext(self,title,text):

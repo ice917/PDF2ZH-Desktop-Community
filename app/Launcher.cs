@@ -6,7 +6,7 @@ using System.Reflection;
 [assembly:AssemblyTitle("PDF2ZH Desktop")]
 [assembly:AssemblyDescription("PDF2ZH 论文翻译工作台 • 独立桌面版")]
 [assembly:AssemblyProduct("PDF2ZH Desktop")]
-[assembly:AssemblyVersion("0.6.7.0")]
+[assembly:AssemblyVersion("0.6.8.0")]
 class Launcher {
     [STAThread] static int Main(string[] args) {
         string root=AppDomain.CurrentDomain.BaseDirectory;
