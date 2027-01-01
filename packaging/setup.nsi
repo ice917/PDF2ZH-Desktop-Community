@@ -1,16 +1,16 @@
 ﻿Unicode true
 RequestExecutionLevel user
-Name "PDF2ZH Desktop Community 0.6.9"
-OutFile "${OUT}\PDF2ZH-Desktop-Community-0.6.9-Windows-x64.exe"
-InstallDir "D:\PDF2ZH-Community-0.6.9"
+Name "PDF2ZH Desktop Community 0.7.0"
+OutFile "${OUT}\PDF2ZH-Desktop-Community-0.7.0-Windows-x64.exe"
+InstallDir "D:\PDF2ZH-Community-0.7.0"
 Icon "..\assets\icon.ico"
 SetCompressor zlib
 
 CRCCheck force
-VIProductVersion "0.6.9.0"
+VIProductVersion "0.7.0.0"
 VIAddVersionKey "ProductName" "PDF2ZH Desktop Community"
 VIAddVersionKey "FileDescription" "PDF2ZH Desktop Community Windows x64"
-VIAddVersionKey "FileVersion" "0.6.9"
+VIAddVersionKey "FileVersion" "0.7.0"
 VIAddVersionKey "LegalCopyright" "PDF2ZH Desktop contributors"
 !include "MUI2.nsh"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\PDF2ZH.exe"
@@ -23,12 +23,12 @@ Section
   StrCmp $0 "D:\" +3
   MessageBox MB_OK "请使用 D 盘。" /SD IDOK
   Abort
-  IfFileExists "$INSTDIR\.complete-069" done
+  IfFileExists "$INSTDIR\.complete-070" done
   IfFileExists "$INSTDIR\*.*" occupied
   SetOutPath "$INSTDIR"
   File /r "${OUT}\stage\*.*"
-  FileOpen $1 "$INSTDIR\.complete-069" w
-  FileWrite $1 "0.6.9"
+  FileOpen $1 "$INSTDIR\.complete-070" w
+  FileWrite $1 "0.7.0"
   FileClose $1
   Goto done
   occupied:

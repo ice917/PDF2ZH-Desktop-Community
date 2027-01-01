@@ -109,7 +109,7 @@ class Window(QMainWindow):
         from paper_preview import Preview
         self.preview=Preview(self.hist)
         v.addWidget(button('领域术语表',self.glossary,'nav'))
-        v.addWidget(label('独立桌面版    /    0.6.9','sideLabel'))
+        v.addWidget(label('独立桌面版    /    0.7.0','sideLabel'))
         self.pages=QStackedWidget();h.addWidget(self.pages,1)
         self.terms={'segments':{}};self.make_home();self.make_work();self.make_busy();self.sync_provider();self.refresh();self.home()
     def make_home(self):

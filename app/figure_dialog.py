@@ -155,7 +155,10 @@ class FigureDialog(QDialog):
                     page, ok = QInputDialog.getInt(self, '选择 PDF 页', '第几页', 1, 1, len(doc))
                     if not ok:
                         return
-                    p = doc[page-1].get_pixmap(matrix=fitz.Matrix(3, 3), alpha=False)
+                    pdf_page = doc[page-1]
+                    # Large-format pages need a bounded preview before OCR.
+                    zoom = min(3, (24_000_000 / pdf_page.rect.get_area()) ** .5 * .99)
+                    p = pdf_page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
                     image = Image.frombytes('RGB', (p.width, p.height), p.samples)
             else:
                 with Image.open(path) as original:
