@@ -17,6 +17,16 @@ class FigureLabels(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_translation('Control CO₂ concentration', '控制 CO2 浓度')
 
+    def test_chart_axis_units_and_english_possessives(self):
+        self.assertFalse(label_status('Electric current(A)', .99))
+        self.assertEqual(validate_translation('Electric current(A)', '电流（A）'), '电流（A）')
+        self.assertFalse(label_status('Torque(Nm)', .99))
+        self.assertEqual(validate_translation('Torque(Nm)', '力矩（Nm）'), '力矩（Nm）')
+        self.assertEqual(validate_translation("Single Joint's Output Motion", '单关节输出运动'), '单关节输出运动')
+        self.assertTrue(label_status('Obtain f(x)', .99))
+        with self.assertRaises(ValueError):
+            validate_translation('Electric current(A)', '电流（mA）')
+
     def test_protected_labels_and_partial_import(self):
         for original in ('LLM', 'F = 2x + 1', 'Obtain uout & V', 'Objective: min max u'):
             self.assertTrue(label_status(original, .99))

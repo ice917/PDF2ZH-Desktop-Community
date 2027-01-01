@@ -9,12 +9,13 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9₀-₉]*(?:[-_][A-Za-z0-9₀-₉]+)*")
+TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9₀-₉]*(?:[-_][A-Za-z0-9₀-₉]+)*(?:['’][A-Za-z]+)?")
 KNOWN = {'llm', 'llms', 'co2', 'h2o', 'o2', 'n2', 'no2', 'so2', 'ch4', 'nh3',
          'ph', 'iou', 'miou', 'map', 'openai', 'matlab', 'pytorch'}
 DIGITS = re.compile(r'(?<![A-Za-z0-9])[-−+]?\d+(?:\.\d+)?%?(?![A-Za-z0-9])')
-MATH = re.compile(r'[=<>≤≥∑∫√^₀-₉¹²³⁴-⁹α-ωΑ-Ω]|[A-Za-z]\s*\([^)]*[a-zA-Z][^)]*\)|\bmin\s+max\b')
+MATH = re.compile(r'[=<>≤≥∑∫√^₀-₉¹²³⁴-⁹α-ωΑ-Ω]|(?<![A-Za-z0-9_])[A-Za-z]\s*\([^)]*[a-zA-Z][^)]*\)|\bmin\s+max\b')
 CHEMICAL = re.compile(r'(?<![A-Za-z0-9])(?:CO₂|H₂O|O₂|N₂|NO₂|SO₂|CH₄|NH₃)(?![A-Za-z0-9₀-₉])', re.I)
+UNIT = re.compile(r'[（(]\s*(?P<unit>mA|A|mV|V|mN|kN|N|N[·⋅ ]?m|Hz|kHz|mm|cm|m|ms|s|m/s|m/s²|deg|rpm|Pa|kPa|MPa|W|kW|J|kg|g|°C|%)\s*[)）]')
 HAN = re.compile('[\u3400-\u9fff]')
 FORMULA_WORD = re.compile(r'(?<!\w)(?:[A-Z][a-z]|[uv]out)(?!\w)')
 
@@ -26,16 +27,20 @@ def technical(token):
 
 
 def protected(text):
-    return Counter([m[0] for m in TOKEN.finditer(text) if technical(m[0])]
-                   + [m[0] for m in DIGITS.finditer(text)])
+    units = [m['unit'] for m in UNIT.finditer(text)]
+    plain = UNIT.sub(' ', text)
+    words = [re.split(r"['’]", match[0], maxsplit=1)[0] for match in TOKEN.finditer(plain)]
+    return Counter(units + [word for word in words if technical(word)]
+                   + [match[0] for match in DIGITS.finditer(plain)])
 
 
 def label_status(source, score):
-    if MATH.search(CHEMICAL.sub('', source)):
+    plain = UNIT.sub(' ', source)
+    if MATH.search(CHEMICAL.sub('', plain)):
         return '含公式，保留原图'
     if not any(not technical(token) for token in TOKEN.findall(source)):
         return '缩写、编号或变量'
-    if FORMULA_WORD.search(source) or re.search(r'\b(?:for|while|return)\b.*[;{}]', source):
+    if FORMULA_WORD.search(plain) or re.search(r'\b(?:for|while|return)\b.*[;{}]', source):
         return '可能含变量或代码，保留原图'
     if score < .90:
         return '识别置信度低，保留原图'
@@ -51,7 +56,7 @@ def validate_translation(source, target):
     if expected != actual:
         changed = sorted((expected-actual).keys() | (actual-expected).keys())
         raise ValueError('缩写、变量和数字需保持原样：'+'、'.join(changed))
-    if MATH.search(CHEMICAL.sub('', target)):
+    if MATH.search(CHEMICAL.sub('', UNIT.sub(' ', target))):
         raise ValueError('译文含数学符号，请复核')
     return target
 
