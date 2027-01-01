@@ -294,6 +294,7 @@ class Window(QMainWindow):
         path,kind=readable(self.job)
         m.addAction('生成手机阅读版 · '+kind,lambda:self.preview.export(self.job,path))
         m.addAction('打开原文 PDF',lambda:browse(self.job/'source.pdf'))
+        m.addAction('翻译图中文字（实验）', self.open_figure_translation)
         m.addAction('打开任务文件夹',lambda:self.hist.open_index(job=self.job))
         m.addAction('打开任务数据目录',lambda:browse(self.job))
         m.addAction('历次成品',lambda:browse(self.job/'成品'))
@@ -304,6 +305,10 @@ class Window(QMainWindow):
             m.addAction('撤销上次本地修复',self.undo_local_repair)
         m.addSeparator();m.addAction('检查报告',self.reports);m.addAction('运行日志',self.log)
         m.present()
+    def open_figure_translation(self):
+        from figure_dialog import FigureDialog
+        FigureDialog(self, self.job/'source.pdf').exec()
+
     def md_menu(self):
         self.flush();m=DropMenu(self.md_button)
         m.addAction('打开译稿.md',self.open_markdown)
